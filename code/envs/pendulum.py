@@ -1,0 +1,9 @@
+import gymnasium as gym
+
+def make_pendulum(render):
+    env = gym.make("Pendulum-v1", render_mode="human" if render else None)
+    box_normed = gym.spaces.Box(-1, 1)
+    # normed input is (-1, 1) but Pendulum-v1 expects range (-2, 2)
+    env = gym.wrappers.TransformAction(env, lambda a: 2*a, box_normed)
+
+    return env
