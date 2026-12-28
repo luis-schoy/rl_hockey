@@ -4,6 +4,7 @@ import os
 
 import gymnasium as gym
 import torch
+from tensorboardX import SummaryWriter
 
 from agents.base import Agent
 from agents.registry import build_agent
@@ -13,7 +14,7 @@ from envs import build_env
 
 from evaluate import evaluate
 
-def train(env: gym.Env, eval_env: gym.Env, agent: Agent, buffer: Buffer, config: dict):
+def train(env: gym.Env, eval_env: gym.Env, agent: Agent, buffer: Buffer, config: dict, writer: SummaryWriter) -> list:
     # run training
     budget = config['step_budget']
     seed = config['seed']
@@ -30,6 +31,8 @@ def train(env: gym.Env, eval_env: gym.Env, agent: Agent, buffer: Buffer, config:
     eval_episodes = config.get('eval_episodes', 10)
     eval_seed = config.get('eval_seed', seed + 100_000)
     history = []
+
+    log_every = config.get('log_every', 1000)
 
     env.action_space.seed(seed)
     state, info = env.reset(seed=seed)
@@ -54,14 +57,23 @@ def train(env: gym.Env, eval_env: gym.Env, agent: Agent, buffer: Buffer, config:
         episode_length+=1
         state = next_state
 
+        # update metrics only every log_every steps (one update per step is too much)
+        if metrics and step_counter % log_every == 0:
+            for key, value in metrics.items():
+                writer.add_scalar(f'train/{key}', value, step_counter)
+
         if step_counter % eval_every == 0:
             results = evaluate(agent, eval_env, eval_episodes, eval_seed)
             history.append((step_counter, results))
+            for key, value in results.items():
+                writer.add_scalar('eval/' + key.replace(' ', '_'), value, step_counter)
             print(f"eval | steps {step_counter} | return {results['return mean']:.1f} +- {results['return std']:.1f}")
 
         if terminated or truncated:
             episode_number += 1
             metric_str = ', '.join(f'{k}: {v:.3f}' for k, v in metrics.items())
+            writer.add_scalar('train/return', total_reward, step_counter)
+            writer.add_scalar('train/length', episode_length, step_counter)
             print(f'episode {episode_number} | steps {step_counter} | length {episode_length} | return {total_reward:.1f} | {metric_str}')
             state, info = env.reset(seed=seed+episode_number)
             total_reward = 0
@@ -74,6 +86,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--config', required=True, help='path to a JSON config file')
     parser.add_argument('--seed', type=int, default=None, help='overrides the seed in the config')
     parser.add_argument('--save-dir', type=str, required=False, default='checkpoint', help='Path to the folder where to save checkpoints')
+    parser.add_argument('--log-dir', type=str, default='runs', help='parent folder for the TensorBoard logs')
     return parser.parse_args()
 
 
@@ -100,9 +113,16 @@ if __name__ == '__main__':
     agent = build_agent(config['agent'], obs_dim, action_dim, config['agent_config'])
     buffer = Buffer(train_config['buffer_size'], obs_dim, action_dim, seed=train_config['seed'])
 
-    history = train(env, eval_env, agent, buffer, train_config)
+    writer = SummaryWriter(os.path.join(args.log_dir, run_name))
+    history = train(env, eval_env, agent, buffer, train_config, writer)
+    writer.close()
     env.close()
     eval_env.close()
 
     agent.save(checkpoint_path)
     print(f'Saved agent to {checkpoint_path}.')
+
+    history_path = os.path.join(args.save_dir, run_name + '_eval.json')
+    with open(history_path, 'w') as f:
+        json.dump([{'step': step, **{k.replace(' ', '_'): v for k, v in results.items()}} for step, results in history], f, indent=2)
+    print(f'Saved eval history to {history_path}.')
