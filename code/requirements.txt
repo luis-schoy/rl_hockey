@@ -1,0 +1,7 @@
+numpy>=2.0
+torch>=2.5
+gymnasium[box2d]>=1.0
+tensorboardX>=2.6
+tensorboard>=2.18
+matplotlib>=3.8
+hockey @ git+https://github.com/martius-lab/hockey-env.git
