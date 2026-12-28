@@ -1,6 +1,8 @@
 {
     "agent": "sac",
     "env": "pendulum",
+    "eval_every": 1000,
+    "eval_episodes": 3,
     "train": {
         "step_budget": 20000,
         "seed": 42,

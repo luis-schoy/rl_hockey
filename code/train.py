@@ -11,7 +11,9 @@ from agents.registry import build_agent
 from utils.buffer import Buffer
 from envs import build_env
 
-def train(env: gym.Env, agent: Agent, buffer: Buffer, config: dict):
+from evaluate import evaluate
+
+def train(env: gym.Env, eval_env: gym.Env, agent: Agent, buffer: Buffer, config: dict):
     # run training
     budget = config['step_budget']
     seed = config['seed']
@@ -23,6 +25,11 @@ def train(env: gym.Env, agent: Agent, buffer: Buffer, config: dict):
     episode_number = 0
     episode_length = 0
     metrics = {}
+
+    eval_every = config.get('eval_every', 1000)
+    eval_episodes = config.get('eval_episodes', 10)
+    eval_seed = config.get('eval_seed', seed + 100_000)
+    history = []
 
     env.action_space.seed(seed)
     state, info = env.reset(seed=seed)
@@ -47,6 +54,11 @@ def train(env: gym.Env, agent: Agent, buffer: Buffer, config: dict):
         episode_length+=1
         state = next_state
 
+        if step_counter % eval_every == 0:
+            results = evaluate(agent, eval_env, eval_episodes, eval_seed)
+            history.append((step_counter, results))
+            print(f"eval | steps {step_counter} | return {results['return mean']:.1f} +- {results['return std']:.1f}")
+
         if terminated or truncated:
             episode_number += 1
             metric_str = ', '.join(f'{k}: {v:.3f}' for k, v in metrics.items())
@@ -55,7 +67,7 @@ def train(env: gym.Env, agent: Agent, buffer: Buffer, config: dict):
             total_reward = 0
             episode_length = 0
 
-    env.close()
+    return history
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description='Train an agent.')
@@ -81,13 +93,16 @@ if __name__ == '__main__':
 
     torch.manual_seed(train_config['seed'])
     env = build_env(config['env'], render = False)
+    eval_env = build_env(config['env'], render = False)
     obs_dim = env.observation_space.shape[0]
     action_dim = env.action_space.shape[0]
 
     agent = build_agent(config['agent'], obs_dim, action_dim, config['agent_config'])
     buffer = Buffer(train_config['buffer_size'], obs_dim, action_dim, seed=train_config['seed'])
 
-    train(env, agent, buffer, train_config)
+    history = train(env, eval_env, agent, buffer, train_config)
+    env.close()
+    eval_env.close()
 
     agent.save(checkpoint_path)
     print(f'Saved agent to {checkpoint_path}.')

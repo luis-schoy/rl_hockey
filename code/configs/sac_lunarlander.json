@@ -1,6 +1,8 @@
 {
     "agent": "sac",
     "env": "lunarlander",
+    "eval_every": 5000,
+    "eval_episodes": 10,
     "train": {
         "step_budget": 200000,
         "seed": 42,
