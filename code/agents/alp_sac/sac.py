@@ -78,10 +78,13 @@ class ALP_SAC(Agent):
         self.gamma = config['discount']
         self.tau = config['target_update_rate']
         self.lr = config['lr']
-        self.alpha = config['alpha']
-
+        
         # set up device
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+        # make alpha learnable
+        self.log_alpha = torch.tensor(np.log(config['alpha']), requires_grad=True, device=self.device, dtype=torch.float32)
+        self.target_entropy = -action_dim
 
         # create actor
         self.actor = Actor(obs_dim, action_dim, hidden_dim).to(self.device)
@@ -95,6 +98,7 @@ class ALP_SAC(Agent):
         self.actor_optim = optim.Adam(self.actor.parameters(), lr=self.lr)
         self.critic_optim = optim.Adam(
             list(self.a_critic.parameters()) + list(self.b_critic.parameters()), lr=self.lr)
+        self.alpha_optim = optim.Adam([self.log_alpha], lr=self.lr)
 
     def soft_update(self, tau: float) -> None:
         '''
@@ -129,7 +133,7 @@ class ALP_SAC(Agent):
             q = torch.minimum(a_q, b_q)
 
             # compute y
-            y = r + self.gamma * (1 - d) * (q - self.alpha * log_pi)
+            y = r + self.gamma * (1 - d) * (q - self.log_alpha.exp().detach() * log_pi)
 
             return y
 
@@ -165,14 +169,23 @@ class ALP_SAC(Agent):
         # get min q
         q = torch.minimum(a_q, b_q)
         # compute loss
-        loss = torch.mean(self.alpha * log_pi - q)
+        actor_loss = torch.mean(self.log_alpha.exp().detach() * log_pi - q)
         # optimizer step
         self.actor_optim.zero_grad()
-        loss.backward()
+        actor_loss.backward()
         self.actor_optim.step()
 
+        # compute alpha loss
+        alpha_loss = torch.mean(-self.log_alpha * (log_pi.detach() + self.target_entropy))
+        # optimizer step
+        self.alpha_optim.zero_grad()
+        alpha_loss.backward()
+        self.alpha_optim.step()
+
         return {
-            'actor_loss': loss.item(),
+            'actor_loss': actor_loss.item(),
+            'alpha_loss': alpha_loss.item(),
+            'alpha': self.log_alpha.exp().item(),
             'entropy': -log_pi.mean().item()
         }
     
@@ -215,6 +228,8 @@ class ALP_SAC(Agent):
             'b_target': self.b_target.state_dict(),
             'actor_optim': self.actor_optim.state_dict(),
             'critic_optim': self.critic_optim.state_dict(),
+            'log_alpha': self.log_alpha.detach().cpu(),
+            'alpha_optim': self.alpha_optim.state_dict()
         }
         torch.save(checkpoint, path)
 
@@ -230,5 +245,10 @@ class ALP_SAC(Agent):
         self.b_target.load_state_dict(checkpoint['b_target'])
         self.actor_optim.load_state_dict(checkpoint['actor_optim'])
         self.critic_optim.load_state_dict(checkpoint['critic_optim'])
+
+        with torch.no_grad():
+            self.log_alpha.copy_(checkpoint['log_alpha'])
+        self.alpha_optim.load_state_dict(checkpoint['alpha_optim'])
+        
 
     
