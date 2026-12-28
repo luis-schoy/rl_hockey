@@ -1,0 +1,18 @@
+{
+    "agent": "sac",
+    "env": "lunarlander",
+    "train": {
+        "step_budget": 200000,
+        "seed": 42,
+        "warmup_steps": 10000,
+        "batch_size": 256,
+        "buffer_size": 1000000
+    },
+    "agent_config": {
+        "hidden_dim": 256,
+        "discount": 0.99,
+        "target_update_rate": 0.005,
+        "lr": 0.0003,
+        "alpha": 0.2
+    }
+}
