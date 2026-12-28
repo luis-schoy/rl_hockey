@@ -6,6 +6,7 @@ from agents.base import Agent
 def evaluate(agent: Agent, env: gym.Env, n_episodes: int, seed: int):
     returns = []
     lengths = []
+    winners = [] # for tournament like environments
 
     for episode in range(n_episodes):
         current_state, info = env.reset(seed=seed+episode)
@@ -23,12 +24,24 @@ def evaluate(agent: Agent, env: gym.Env, n_episodes: int, seed: int):
         returns.append(ret)
         lengths.append(length)
 
-    return {
+        # hockey: info of the last step says who won (1 = agent, -1 = opponent, 0 = draw)
+        if 'winner' in info:
+            winners.append(info['winner'])
+
+    results = {
         'return mean': float(np.mean(returns)),
         'return std': float(np.std(returns)),
         'length mean': float(np.mean(lengths)),
         'length std': float(np.std(lengths))
     }
+
+    if winners:
+        winners = np.array(winners)
+        results['win_rate'] = float(np.mean(winners == 1))
+        results['loss_rate'] = float(np.mean(winners == -1))
+        results['draw_rate'] = float(np.mean(winners == 0))
+
+    return results
 
 # --- begin AI-generated: CLI prompt for evaluate.py (see AI declaration) ---
 def parse_args() -> argparse.Namespace:
