@@ -6,34 +6,10 @@ import gymnasium as gym
 import torch
 
 from agents.base import Agent
-from agents.alp_sac.sac import ALP_SAC
+from agents.registry import build_agent
 
 from utils.buffer import Buffer
-from envs import make_pendulum, make_lunarlander
-
-def build_env(name: str, render: bool = False) -> gym.Env:
-    if name == 'pendulum':
-        env = make_pendulum(render=render)
-    elif name == 'lunarlander':
-        env = make_lunarlander(render=render)
-    elif name == 'hockey':
-        raise NotImplementedError('Not implemented yet.')
-    else:
-        raise ValueError(f'Environment not found: {name}. Check spelling.')
-
-    return env
-
-def build_agent(name: str, obs_dim: int, action_dim: int, config: dict) -> Agent:
-    if name == 'sac':
-        agent = ALP_SAC(obs_dim, action_dim, config)
-    elif name == 'td3':
-        raise NotImplementedError('Not implemented yet.') # TODO add agent
-    elif name == 'ddpg':
-        raise NotImplementedError('Not implemented yet.') # TODO add agent
-    else:
-        raise ValueError(f'Agent not found: {name}. Check spelling.')
-
-    return agent
+from envs import build_env
 
 def train(env: gym.Env, agent: Agent, buffer: Buffer, config: dict):
     # run training
@@ -85,7 +61,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description='Train an agent.')
     parser.add_argument('--config', required=True, help='path to a JSON config file')
     parser.add_argument('--seed', type=int, default=None, help='overrides the seed in the config')
-    parser.add_argument('--save-dir', type=str, required=False, help='Path to the folder where to save checkpoints')
+    parser.add_argument('--save-dir', type=str, required=False, default='checkpoint', help='Path to the folder where to save checkpoints')
     return parser.parse_args()
 
 
@@ -104,7 +80,7 @@ if __name__ == '__main__':
     checkpoint_path = os.path.join(args.save_dir, run_name + '.pt')
 
     torch.manual_seed(train_config['seed'])
-    env = build_env(config['env'], render = True)
+    env = build_env(config['env'], render = False)
     obs_dim = env.observation_space.shape[0]
     action_dim = env.action_space.shape[0]
 

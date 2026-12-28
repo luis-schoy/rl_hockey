@@ -1,5 +1,17 @@
 import gymnasium as gym
 
+def build_env(name: str, render: bool = False) -> gym.Env:
+    if name == 'pendulum':
+        env = make_pendulum(render=render)
+    elif name == 'lunarlander':
+        env = make_lunarlander(render=render)
+    elif name == 'hockey':
+        raise NotImplementedError('Not implemented yet.')
+    else:
+        raise ValueError(f'Environment not found: {name}. Check spelling.')
+
+    return env
+
 def make_pendulum(render):
     env = gym.make("Pendulum-v1", render_mode="human" if render else None)
     box_normed = gym.spaces.Box(-1, 1)
