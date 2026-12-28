@@ -29,7 +29,7 @@ def train(env: gym.Env, eval_env: gym.Env, agent: Agent, buffer: Buffer, config:
 
     eval_every = config.get('eval_every', 1000)
     eval_episodes = config.get('eval_episodes', 10)
-    eval_seed = config.get('eval_seed', seed + 100_000)
+    eval_seed = config.get('eval_seed', 1)
     history = []
 
     log_every = config.get('log_every', 1000)  # AI-generated: logging prompt (see AI declaration)
