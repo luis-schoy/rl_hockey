@@ -4,7 +4,7 @@ import os
 
 import gymnasium as gym
 import torch
-from tensorboardX import SummaryWriter
+from tensorboardX import SummaryWriter  # AI-generated: logging prompt (see AI declaration)
 
 from agents.base import Agent
 from agents.registry import build_agent
@@ -14,7 +14,7 @@ from envs import build_env
 
 from evaluate import evaluate
 
-def train(env: gym.Env, eval_env: gym.Env, agent: Agent, buffer: Buffer, config: dict, writer: SummaryWriter) -> list:
+def train(env: gym.Env, eval_env: gym.Env, agent: Agent, buffer: Buffer, config: dict, writer: SummaryWriter) -> list:  # writer param + return hint: AI-generated: logging prompt (see AI declaration)
     # run training
     budget = config['step_budget']
     seed = config['seed']
@@ -32,7 +32,7 @@ def train(env: gym.Env, eval_env: gym.Env, agent: Agent, buffer: Buffer, config:
     eval_seed = config.get('eval_seed', seed + 100_000)
     history = []
 
-    log_every = config.get('log_every', 1000)
+    log_every = config.get('log_every', 1000)  # AI-generated: logging prompt (see AI declaration)
 
     env.action_space.seed(seed)
     state, info = env.reset(seed=seed)
@@ -57,23 +57,29 @@ def train(env: gym.Env, eval_env: gym.Env, agent: Agent, buffer: Buffer, config:
         episode_length+=1
         state = next_state
 
+        # --- begin AI-generated: logging prompt (see AI declaration) ---
         # update metrics only every log_every steps (one update per step is too much)
         if metrics and step_counter % log_every == 0:
             for key, value in metrics.items():
                 writer.add_scalar(f'train/{key}', value, step_counter)
+        # --- end AI-generated ---
 
         if step_counter % eval_every == 0:
             results = evaluate(agent, eval_env, eval_episodes, eval_seed)
             history.append((step_counter, results))
+            # --- begin AI-generated: logging prompt (see AI declaration) ---
             for key, value in results.items():
                 writer.add_scalar('eval/' + key.replace(' ', '_'), value, step_counter)
+            # --- end AI-generated ---
             print(f"eval | steps {step_counter} | return {results['return mean']:.1f} +- {results['return std']:.1f}")
 
         if terminated or truncated:
             episode_number += 1
             metric_str = ', '.join(f'{k}: {v:.3f}' for k, v in metrics.items())
+            # --- begin AI-generated: logging prompt (see AI declaration) ---
             writer.add_scalar('train/return', total_reward, step_counter)
             writer.add_scalar('train/length', episode_length, step_counter)
+            # --- end AI-generated ---
             print(f'episode {episode_number} | steps {step_counter} | length {episode_length} | return {total_reward:.1f} | {metric_str}')
             state, info = env.reset(seed=seed+episode_number)
             total_reward = 0
@@ -81,15 +87,18 @@ def train(env: gym.Env, eval_env: gym.Env, agent: Agent, buffer: Buffer, config:
 
     return history
 
+# AI-generated: CLI prompt for train.py (see AI declaration): parse_args with --config and --seed
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description='Train an agent.')
     parser.add_argument('--config', required=True, help='path to a JSON config file')
     parser.add_argument('--seed', type=int, default=None, help='overrides the seed in the config')
     parser.add_argument('--save-dir', type=str, required=False, default='checkpoint', help='Path to the folder where to save checkpoints')
-    parser.add_argument('--log-dir', type=str, default='runs', help='parent folder for the TensorBoard logs')
+    parser.add_argument('--log-dir', type=str, default='runs', help='parent folder for the TensorBoard logs')  # AI-generated: logging prompt (see AI declaration)
     return parser.parse_args()
 
 
+# AI-generated: CLI prompt for train.py (see AI declaration): base structure of __main__
+# (load config, seed override, build env/agent/buffer, call train); logging parts marked separately
 if __name__ == '__main__':
     args = parse_args()
     with open(args.config) as f:
@@ -113,16 +122,20 @@ if __name__ == '__main__':
     agent = build_agent(config['agent'], obs_dim, action_dim, config['agent_config'])
     buffer = Buffer(train_config['buffer_size'], obs_dim, action_dim, seed=train_config['seed'])
 
+    # --- begin AI-generated: logging prompt (see AI declaration) ---
     writer = SummaryWriter(os.path.join(args.log_dir, run_name))
     history = train(env, eval_env, agent, buffer, train_config, writer)
     writer.close()
+    # --- end AI-generated ---
     env.close()
     eval_env.close()
 
     agent.save(checkpoint_path)
     print(f'Saved agent to {checkpoint_path}.')
 
+    # --- begin AI-generated: logging prompt (see AI declaration) ---
     history_path = os.path.join(args.save_dir, run_name + '_eval.json')
     with open(history_path, 'w') as f:
         json.dump([{'step': step, **{k.replace(' ', '_'): v for k, v in results.items()}} for step, results in history], f, indent=2)
     print(f'Saved eval history to {history_path}.')
+    # --- end AI-generated ---

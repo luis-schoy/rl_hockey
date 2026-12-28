@@ -30,6 +30,7 @@ def evaluate(agent: Agent, env: gym.Env, n_episodes: int, seed: int):
         'length std': float(np.std(lengths))
     }
 
+# --- begin AI-generated: CLI prompt for evaluate.py (see AI declaration) ---
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description='Evaluate a trained agent.')
     parser.add_argument('--config', required=True, help='path to the JSON config used for training')
@@ -57,3 +58,4 @@ if __name__ == '__main__':
 
     for name, value in results.items():
         print(f'{name}: {value:.2f}')
+# --- end AI-generated ---
