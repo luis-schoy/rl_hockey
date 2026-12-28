@@ -1,14 +1,14 @@
 {
     "agent": "sac",
     "env": "lunarlander",
-    "eval_every": 5000,
-    "eval_episodes": 10,
     "train": {
         "step_budget": 200000,
         "seed": 42,
         "warmup_steps": 10000,
         "batch_size": 256,
-        "buffer_size": 1000000
+        "buffer_size": 1000000,
+        "eval_every": 5000,
+        "eval_episodes": 10
     },
     "agent_config": {
         "hidden_dim": 256,
