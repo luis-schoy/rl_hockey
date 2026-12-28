@@ -9,13 +9,13 @@ from agents.base import Agent
 from agents.alp_sac.sac import ALP_SAC
 
 from utils.buffer import Buffer
-from envs import make_pendulum
+from envs import make_pendulum, make_lunarlander
 
 def build_env(name: str, render: bool = False) -> gym.Env:
     if name == 'pendulum':
         env = make_pendulum(render=render)
     elif name == 'lunarlander':
-        raise NotImplementedError('Not implemented yet.')
+        env = make_lunarlander(render=render)
     elif name == 'hockey':
         raise NotImplementedError('Not implemented yet.')
     else:
@@ -104,7 +104,7 @@ if __name__ == '__main__':
     checkpoint_path = os.path.join(args.save_dir, run_name + '.pt')
 
     torch.manual_seed(train_config['seed'])
-    env = build_env(config['env'], render = False)
+    env = build_env(config['env'], render = True)
     obs_dim = env.observation_space.shape[0]
     action_dim = env.action_space.shape[0]
 

@@ -7,3 +7,7 @@ def make_pendulum(render):
     env = gym.wrappers.TransformAction(env, lambda a: 2*a, box_normed)
 
     return env
+
+def make_lunarlander(render):
+    env = gym.make("LunarLander-v3", continuous=True, render_mode='human' if render else None)
+    return env
