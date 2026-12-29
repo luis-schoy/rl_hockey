@@ -1,0 +1,25 @@
+{
+    "agent": "sac-crossq",
+    "env": "hockey_strong",
+    "train": {
+        "step_budget": 1000000,
+        "seed": 1,
+        "warmup_steps": 25000,
+        "batch_size": 256,
+        "buffer_size": 1000000,
+        "eval_every": 20000,
+        "eval_episodes": 100,
+        "save_every": 250000
+    },
+    "agent_config": {
+        "hidden_dim": 256,
+        "critic_hidden_dim": 2048,
+        "discount": 0.99,
+        "lr": 0.001,
+        "alpha": 0.2,
+        "policy_delay": 3,
+        "adam_beta1": 0.5,
+        "brn_momentum": 0.99,
+        "brn_warmup_steps": 100000
+    }
+}
