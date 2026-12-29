@@ -3,3 +3,4 @@ __pycache__
 code/checkpoint
 .vscode
 code/runs
+*.log
