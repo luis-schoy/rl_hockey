@@ -42,6 +42,7 @@ def train(env: gym.Env, eval_env: gym.Env, agent: Agent, buffer: Buffer, config:
     eval_episodes = config.get('eval_episodes', 10)
     eval_seed = config.get('eval_seed', 1)
     history = [tuple(entry) for entry in start_state.get('history', [])]
+    init_from = start_state.get('init_from')  # checkpoint this run was initialized from (None = from scratch); AI-generated: init-from prompt (see AI declaration)
 
     save_every = config.get('save_every', 50000)
     next_save = (step_counter // save_every + 1) * save_every
@@ -54,7 +55,8 @@ def train(env: gym.Env, eval_env: gym.Env, agent: Agent, buffer: Buffer, config:
     while step_counter < budget:
 
         # random action during warm-up then policy sampleing
-        if step_counter < warmup_steps:
+        # (an initialized agent already plays reasonably, so it fills the buffer with its own policy)
+        if step_counter < warmup_steps and init_from is None:  # 'and init_from is None': AI-generated: init-from prompt (see AI declaration)
             action = env.action_space.sample()
         else:
             action = agent.act(state, deterministic=False)
@@ -100,12 +102,12 @@ def train(env: gym.Env, eval_env: gym.Env, agent: Agent, buffer: Buffer, config:
             episode_length = 0
             # save at the first episode end after each save_every steps
             if checkpoint_prefix is not None and step_counter >= next_save:
-                save_checkpoint(checkpoint_prefix, agent, buffer, {'step': step_counter, 'episode': episode_number, 'history': history})
+                save_checkpoint(checkpoint_prefix, agent, buffer, {'step': step_counter, 'episode': episode_number, 'history': history, 'init_from': init_from})  # 'init_from' key: AI-generated: init-from prompt (see AI declaration)
                 next_save = (step_counter // save_every + 1) * save_every
 
     # final save
     if checkpoint_prefix is not None:
-        save_checkpoint(checkpoint_prefix, agent, buffer, {'step': step_counter, 'episode': episode_number, 'history': history})
+        save_checkpoint(checkpoint_prefix, agent, buffer, {'step': step_counter, 'episode': episode_number, 'history': history, 'init_from': init_from})  # 'init_from' key: AI-generated: init-from prompt (see AI declaration)
 
     return history
 
@@ -117,6 +119,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--save-dir', type=str, required=False, default='checkpoint', help='Path to the folder where to save checkpoints')
     parser.add_argument('--log-dir', type=str, default='runs', help='parent folder for the TensorBoard logs')  # AI-generated: logging prompt (see AI declaration)
     parser.add_argument('--resume', action='store_true', help='continue the run from its last checkpoint in --save-dir')
+    parser.add_argument('--init-from', type=str, default=None, help='start a new run with the agent from this .pt checkpoint (fresh buffer, step 0)')  # AI-generated: init-from prompt (see AI declaration)
     return parser.parse_args()
 
 
@@ -149,6 +152,10 @@ if __name__ == '__main__':
     checkpoint_prefix = os.path.join(args.save_dir, run_name)
     state_path = checkpoint_prefix + '_state.json'
     start_state = None
+    # --- begin AI-generated: init-from prompt (see AI declaration) ---
+    if args.resume and args.init_from is not None:
+        raise ValueError('--init-from starts a new run; to continue that run later, use --resume alone')
+    # --- end AI-generated ---
     if args.resume:
         if not os.path.exists(state_path):
             raise FileNotFoundError(f'--resume given, but no checkpoint found at {state_path}')
@@ -160,7 +167,15 @@ if __name__ == '__main__':
     elif os.path.exists(state_path):
         raise FileExistsError(f'checkpoint {state_path} already exists: use --resume, another seed or --save-dir, or delete it')
 
-    purge_step = start_state['step'] + 1 if start_state else None
+    # --- begin AI-generated: init-from prompt (see AI declaration) ---
+    # init from checkpoint: new run that starts with a pretrained agent (fresh buffer, step 0)
+    if args.init_from is not None:
+        agent.load(args.init_from)
+        start_state = {'init_from': args.init_from}
+        print(f'Initialized agent from {args.init_from}.')
+    # --- end AI-generated ---
+
+    purge_step = start_state['step'] + 1 if args.resume else None  # 'if args.resume': AI-generated: init-from prompt (see AI declaration)
     # --- begin AI-generated: logging prompt (see AI declaration) ---
     writer = SummaryWriter(os.path.join(args.log_dir, run_name), purge_step=purge_step)
     history = train(env, eval_env, agent, buffer, train_config, writer, checkpoint_prefix, start_state)
