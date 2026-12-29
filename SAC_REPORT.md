@@ -1,0 +1,292 @@
+# RL Hockey — SAC Experiments
+
+Working notes and results, written to support the report in [report/](report/).
+All numbers here are **measured on this machine**, not estimated, unless explicitly marked otherwise.
+
+Last updated: 2026-12-29.
+
+---
+
+## 1. Hardware
+
+| Component | Spec |
+|---|---|
+| CPU | AMD Ryzen 5 9600X — 6 physical cores / 12 threads (Zen 5) |
+| GPU | NVIDIA RTX 5060 Ti (Blackwell, `sm_120`) |
+| RAM | 32 GB |
+| OS | Windows 11 |
+
+Note: Windows WMI reports `AdapterRAM = 4 GB` for the GPU; this is a 32-bit overflow artifact and not the real VRAM. Irrelevant here, since the GPU is not used (see §3).
+
+---
+
+## 2. Environment setup (Windows)
+
+`code/requirements.txt` **does not install cleanly on Windows**. Two failures and their fixes:
+
+### 2.1 `box2d-py` fails to build
+
+`pip install gymnasium[box2d]` tries to compile `box2d-py` from source via SWIG. The PyPI `swig` shim package cannot import its own module under pip's build isolation:
+
+```
+ModuleNotFoundError: No module named 'swig'
+error: command 'swig.exe' failed with exit code 1
+```
+
+**Fix** — use the prebuilt conda-forge binary, skipping the compile entirely:
+
+```bash
+conda install -n rl-hockey -c conda-forge box2d-py   # installs 2.3.8
+```
+
+Then install `gymnasium` **without** the `[box2d]` extra, so pip does not try to rebuild it:
+
+```bash
+pip install "numpy>=2.0" "gymnasium>=1.0" pygame "tensorboardX>=2.6" \
+            "tensorboard>=2.18" "matplotlib>=3.8" \
+            "hockey @ git+https://github.com/martius-lab/hockey-env.git"
+```
+
+The `box2d` extra only exists to pull `box2d-py==2.3.5` and `pygame`; both `gymnasium` and `hockey-env` import `Box2D` directly, and 2.3.8 works fine.
+
+### 2.2 torch must be the CUDA 12.8 build
+
+The RTX 5060 Ti is Blackwell (`sm_120`). A plain `pip install torch` on Windows gives a CPU-only wheel, and older CUDA builds will not run on Blackwell at all.
+
+```bash
+pip install torch --index-url https://download.pytorch.org/whl/cu128
+```
+
+Verify with `torch.cuda.get_arch_list()` — `sm_120` must be present.
+
+*(In practice the runs are CPU-only anyway, see §3, but a working CUDA build is needed to benchmark the comparison and to keep the option open on other hardware.)*
+
+### 2.3 TensorBoard
+
+`tensorboard` is installed standalone without TensorFlow, which is correct for PyTorch/tensorboardX logging. The warning `TensorFlow installation not found - running with reduced feature set.` is expected and harmless.
+
+Launch with an **absolute** `--logdir` — a relative path silently resolves to a non-existent directory and shows an empty dashboard, which looks like a broken install:
+
+```powershell
+& "C:\Users\luiss\miniconda3\envs\rl-hockey\Scripts\tensorboard.exe" `
+    --logdir c:\Users\luiss\projects\rl_hockey\code\runs
+```
+
+---
+
+## 3. Performance: this workload is CPU-bound, not GPU-bound
+
+**The GPU is slower than the CPU for this model.** Measured on `hockey_weak`, full training steps (act + env step + buffer add + sample + SAC update):
+
+| Configuration | steps/s per run |
+|---|---|
+| Single run, CPU (6 threads) | **174** |
+| Single run, GPU | 148 |
+| 3 parallel, CPU (2 threads each) | **126** |
+| 3 parallel, GPU | 90 |
+
+### Why
+
+The networks are tiny: `obs_dim=18 → 256 → 256`, `batch_size=256`. A forward pass is ~17 MFLOP. Kernel-launch overhead and host↔device synchronisation cost more than the arithmetic saves. Each `update()` performs ~7 forward passes, 3 backward+Adam steps, a 24-launch Python loop in `soft_update`, and 7 `.item()` calls (each forcing a CUDA sync on GPU).
+
+A larger GPU would not help. This is a latency-bound workload, not a throughput-bound one.
+
+### Parallel scaling
+
+CPU parallelises almost perfectly; GPU does not:
+
+- CPU: 126.4 → 125.8 steps/s going from 1 to 3 concurrent processes (**−0.5 %**)
+- GPU: 148 → 90 steps/s (**−39 %**) — concurrent processes serialise on GPU context switching
+
+CPU thread sweep, single process (`hockey_weak`):
+
+| Threads | 1 | 2 | 4 | 6 |
+|---|---|---|---|---|
+| steps/s | 122 | 126 | 144 | 174 |
+
+### Choosing a process/thread layout
+
+For **6 runs** on `hockey_strong`, measured:
+
+| Layout | Per run | Aggregate | Wall clock for all 6 |
+|---|---|---|---|
+| **6 processes × 1 thread** | 89.2 steps/s | **535 steps/s** | **3.11 h** |
+| 3 processes × 2 threads | 152.7 steps/s | 458 steps/s | 3.64 h (two batches) |
+
+Running all six at once wins by ~32 min. Aggregate throughput is the quantity to optimise, not per-run speed.
+
+### Reproducing these benchmarks
+
+Run training with `CUDA_VISIBLE_DEVICES=-1` to force CPU (`sac.py` hardcodes `cuda if available`) and `OMP_NUM_THREADS` to control threads per process.
+
+**Known limitation:** the device is not configurable from the JSON config — see §7.
+
+---
+
+## 4. Experimental protocol
+
+### Evaluation
+
+`evaluate.py` runs `eval_episodes=100` episodes with `deterministic=True`, resetting with `EVAL_SEED + episode` where `EVAL_SEED = 4_200_000_000`. Every evaluation therefore runs **the same fixed 100 episodes** — a held-out test set.
+
+`train.py:55` enforces that training reset seeds (`seed * 1_000_000 + episode`) can never collide with the eval seeds, and raises if they would. Train/test separation is guaranteed by construction.
+
+### Reported metric
+
+Win rate resolution is 1 percentage point (100 episodes), so consecutive evals jitter by 1–2 points without any real change. To avoid reading noise as signal:
+
+1. Per seed: **mean over the final 5 evaluations** (= final 100k steps).
+2. Across seeds: **mean ± standard deviation**.
+
+### Stopping rule — and a bias to avoid
+
+Runs use a **predetermined step budget**, not a performance threshold.
+
+Stopping when the metric looks good (e.g. "train until all seeds reach 100 %") would turn the held-out eval set into a validation set and bias the reported number upward. Because the eval episodes are fixed, selecting the stopping point using that metric is selection on noise.
+
+Early termination is only justified when a run has **demonstrably saturated** (flat for a long window at a high level), and the saturation must be reported.
+
+### Seeds
+
+Seeds 1, 2, 3. Three seeds is the minimum to report spread — see §5 for why this mattered.
+
+---
+
+## 5. Experiment A — SAC vs. `BasicOpponent(weak=True)`
+
+Config: [code/configs/sac_hockey_weak.json](code/configs/sac_hockey_weak.json)
+
+| Parameter | Value |
+|---|---|
+| `step_budget` | 1,000,000 (stopped early at ~589k, see below) |
+| `warmup_steps` | 25,000 |
+| `batch_size` | 256 |
+| `buffer_size` | 1,000,000 |
+| `eval_every` / `eval_episodes` | 20,000 / 100 |
+| `hidden_dim`, `lr`, `discount`, `tau`, `alpha₀` | 256, 3e-4, 0.99, 0.005, 0.2 |
+
+SAC with learned temperature (`target_entropy = -action_dim = -4`), twin critics, `tanh`-squashed Gaussian policy.
+
+### Learning curve (win rate, mean across 3 seeds)
+
+| Step | 20k | 100k | 140k | 200k | 300k | 400k | 500k |
+|---|---|---|---|---|---|---|---|
+| Win % | 3 | 35 | 36 | 59 | 77 | 88 | 98 |
+| Draw % | 59 | 33 | 33 | 21 | 16 | 8 | 2 |
+
+### Final result (mean of last 5 evals, 460k–540k)
+
+| Seed | Win | Draw | Loss | Return |
+|---|---|---|---|---|
+| 1 | 99.4 % | 0.4 % | 0.2 % | 9.49 |
+| 2 | 96.8 % | 2.0 % | 1.2 % | 8.98 |
+| 3 | 94.6 % | 4.0 % | 1.4 % | 8.70 |
+
+> **Win rate 96.9 % ± 2.4 %, return 9.06 ± 0.40** (mean ± std across 3 seeds)
+
+### Findings worth reporting
+
+**A false plateau between 80k and 140k.** Win rate sat at 25–37 % for ~60k steps before climbing to 88 % by 400k. A run judged at 140k would have been written off as failed. Relevant to any early-stopping heuristic.
+
+**Seed variance is large and matters.** Seed 1 reached 99.4 %, seed 3 reached 94.6 %. Reporting seed 1 alone would have given "99.4 %" — a materially misleading single-seed claim. This is the concrete argument for multi-seed reporting.
+
+**Draw rate is the leading indicator.** Draws fell 59 % → 0 % and tracked improvement more sharply than win rate. Early policies stall the puck; competent ones finish. Worth plotting alongside win rate.
+
+**Negative returns were not a reward-shaping artifact.** Early returns (−26 to −2) simply reflected a losing agent; return tracks win rate almost perfectly across the whole run.
+
+### Why stopped at ~589k instead of 1M
+
+Performance saturated by ~500k (98 % win, 2 % draw; seed 1 hit 100 % with 0 % draws at 540k). The remaining ~450k steps had no headroom to learn against this opponent, and the compute was redirected to Experiment B.
+
+**Caveat to state in the report:** stopping early means there is *no evidence about late-training stability* (e.g. policy collapse after saturation) for this configuration. Checkpoints are at 550k; the full eval history (27 evaluations) is preserved in `code/checkpoint/sac_hockey_weak_seed{1,2,3}_state.json`.
+
+---
+
+## 6. Experiment B — SAC vs. `BasicOpponent(weak=False)` — **RUNNING**
+
+Started 2026-12-29. Six runs, 1M steps each, launched concurrently (6 × 1 thread, CPU). Expected wall clock ~3.1 h.
+
+| Arm | Config | Seeds | Init |
+|---|---|---|---|
+| **scratch** | `sac_hockey_strong.json` | 1, 2, 3 | random |
+| **init-from** | `sac_hockey_strong_init.json` | 1, 2, 3 | weak checkpoint of the *same* seed |
+
+### Design notes
+
+**Two config files with identical contents.** `train.py:144` derives `run_name` from the config filename plus seed, so both arms would otherwise produce identical run names and collide on checkpoint paths and TensorBoard directories. Hyperparameters are byte-identical between the two files — only the name differs — which is what keeps the arms comparable.
+
+**Seed-paired transfer.** Strong seed *N* initialises from weak seed *N*. This measures variance of the *whole pipeline* (pretrain + transfer). Pointing all three at a single checkpoint would instead confound the result with the choice of pretrained agent.
+
+**The comparison is fair despite skipped warmup.** `train.py:65` skips random warmup when `--init-from` is set, so the pretrained policy fills the buffer with its own actions rather than noise. But gradient updates still begin only at step 25,000 in *both* arms (`train.py:74`). Both arms therefore get 25k steps of buffer-filling before learning starts.
+
+**The baseline is the point.** The `init-from` arm alone cannot support a claim that pretraining helps — only the paired comparison against `scratch` can.
+
+### Results
+
+*To be filled in when the runs complete.*
+
+---
+
+## 7. Known limitations / possible improvements
+
+**Device is not configurable.** `sac.py:83` hardcodes `torch.device("cuda" if torch.cuda.is_available() else "cpu")`. Forcing CPU currently requires the `CUDA_VISIBLE_DEVICES=-1` environment variable. A `device` key in `agent_config` would be cleaner, and matters when moving to the TCML cluster where the CPU/GPU trade-off may reverse (different CPU, different GPU, possibly larger batches).
+
+**Per-step `.item()` calls.** `update()` calls `.item()` 7× on every step (`sac.py:157-161`, `sac.py:185-190`), but `train.py:84` only logs every 1000 steps. On GPU each call forces a synchronisation. Returning tensors and converting only inside the logging branch would remove ~999 unnecessary syncs per 1000 steps. **Not yet measured** — on CPU `.item()` is cheap, so the saving applies mainly to the GPU path.
+
+**`soft_update` is a Python loop** over ~12 parameter pairs with `mul_`/`add_` (~24 kernel launches per step). `torch._foreach_mul_` / `torch._foreach_add_` would fuse these. Again, mainly a GPU-path concern.
+
+**`requirements.txt` does not work on Windows** as written (see §2). Worth a note in the file itself or a separate Windows install path.
+
+**Buffer checkpointing is heavy.** `buffer.save()` writes the full buffer uncompressed as `.npz` — 168 bytes/transition, so ~168 MB per run at 1M steps, written every `save_every=50,000` steps. Total ~1.8 GB of disk writes per run. Fine on SSD, but `np.savez_compressed`, or saving the buffer less often than the agent, would cut it substantially.
+
+---
+
+## 8. Reproducing
+
+```powershell
+# Experiment A — weak opponent, 3 seeds in parallel (2 threads each)
+$py = "C:\Users\luiss\miniconda3\envs\rl-hockey\python.exe"
+$wd = "c:\Users\luiss\projects\rl_hockey\code"
+$env:CUDA_VISIBLE_DEVICES = "-1"; $env:OMP_NUM_THREADS = "2"
+foreach ($s in 1,2,3) {
+  Start-Process -FilePath $py `
+    -ArgumentList "-u","train.py","--config","configs/sac_hockey_weak.json","--seed","$s" `
+    -WorkingDirectory $wd -WindowStyle Hidden `
+    -RedirectStandardOutput "$wd\seed$s.log" -RedirectStandardError "$wd\seed$s.err.log"
+}
+Remove-Item Env:CUDA_VISIBLE_DEVICES, Env:OMP_NUM_THREADS
+```
+
+```powershell
+# Experiment B — strong opponent, both arms, all 6 at once (1 thread each)
+$env:CUDA_VISIBLE_DEVICES = "-1"; $env:OMP_NUM_THREADS = "1"
+foreach ($s in 1,2,3) {
+  Start-Process -FilePath $py -ArgumentList "-u","train.py","--config","configs/sac_hockey_strong.json","--seed","$s" `
+    -WorkingDirectory $wd -WindowStyle Hidden `
+    -RedirectStandardOutput "$wd\strong_seed$s.log" -RedirectStandardError "$wd\strong_seed$s.err.log"
+  Start-Process -FilePath $py -ArgumentList "-u","train.py","--config","configs/sac_hockey_strong_init.json","--seed","$s","--init-from","checkpoint/sac_hockey_weak_seed$s.pt" `
+    -WorkingDirectory $wd -WindowStyle Hidden `
+    -RedirectStandardOutput "$wd\stronginit_seed$s.log" -RedirectStandardError "$wd\stronginit_seed$s.err.log"
+}
+Remove-Item Env:CUDA_VISIBLE_DEVICES, Env:OMP_NUM_THREADS
+```
+
+Notes:
+- `-WindowStyle Hidden` gives each process its **own hidden console**, so the runs survive closing the launching terminal. `-NoNewWindow` would attach them to the parent console and they would die with it.
+- `-u` makes Python's stdout unbuffered, so logs stream live.
+- Set the environment variables **before** the loop; children inherit them at spawn.
+- Interrupted runs resume with `--resume` (reloads agent, buffer and step counter from the last checkpoint).
+
+### Output layout
+
+```
+code/checkpoint/<run_name>.pt             # agent weights
+code/checkpoint/<run_name>_buffer.npz     # replay buffer
+code/checkpoint/<run_name>_state.json     # step, episode, full eval history  <- read this for results
+code/checkpoint/<run_name>_eval.json      # eval history, written only on normal completion
+code/runs/<run_name>/                     # TensorBoard events
+```
+
+where `<run_name>` is `<config-basename>_seed<N>`. All are gitignored.
+
+**Use `_state.json` for analysis, not `_eval.json`** — `_eval.json` is written only when a run finishes its full budget, whereas `_state.json` is written at every checkpoint and survives early termination.
