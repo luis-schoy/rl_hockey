@@ -202,7 +202,7 @@ Performance saturated by ~500k (98 % win, 2 % draw; seed 1 hit 100 % with 0 % dr
 
 ---
 
-## 6. Experiment B — SAC vs. `BasicOpponent(weak=False)` — **RUNNING**
+## 6. Experiment B — SAC vs. `BasicOpponent(weak=False)` — **COMPLETE**
 
 Started 2026-12-29. Six runs, 1M steps each, launched concurrently (6 × 1 thread, CPU). Expected wall clock ~3.1 h.
 
@@ -223,7 +223,89 @@ Started 2026-12-29. Six runs, 1M steps each, launched concurrently (6 × 1 threa
 
 ### Results
 
-*To be filled in when the runs complete.*
+All 6 runs completed the full 1M-step budget. 50 evaluations each, no crashes, zero stderr output.
+Total wall clock for all six concurrently: **~2.6 h**.
+
+#### Final performance (mean of last 5 evals, 920k–1M)
+
+| Arm | Seed | Win | Draw | Loss | Return |
+|---|---|---|---|---|---|
+| scratch | 1 | 99.6 % | 0.0 % | 0.4 % | 9.18 |
+| scratch | 2 | 99.6 % | 0.4 % | 0.0 % | 9.29 |
+| scratch | 3 | 97.8 % | 0.8 % | 1.4 % | 8.71 |
+| init-from | 1 | 99.6 % | 0.0 % | 0.4 % | 9.45 |
+| init-from | 2 | 100.0 % | 0.0 % | 0.0 % | 9.46 |
+| init-from | 3 | 99.8 % | 0.0 % | 0.2 % | 9.57 |
+
+Aggregated across seeds (mean ± sample std, n = 3):
+
+| Arm | Win rate | Return |
+|---|---|---|
+| **scratch** | **99.0 % ± 1.0** | 9.06 ± 0.31 |
+| **init-from** | **99.8 % ± 0.2** | 9.49 ± 0.07 |
+
+#### Sample efficiency — where the actual difference is
+
+Step at which the rolling mean over 5 consecutive evaluations first reaches each threshold:
+
+| Arm | Seed | → 80 % | → 90 % | → 95 % |
+|---|---|---|---|---|
+| scratch | 1 | 540k | 620k | 660k |
+| scratch | 2 | 520k | 600k | 640k |
+| scratch | 3 | 560k | 680k | 780k |
+| init-from | 1 | 140k | 180k | 240k |
+| init-from | 2 | 180k | 240k | 300k |
+| init-from | 3 | 180k | 240k | 280k |
+
+| Arm | mean steps → 95 % |
+|---|---|
+| scratch | 693k |
+| init-from | 273k |
+
+**Transfer reaches competition-level play ~2.5× faster** (2.9× at the 80 % threshold).
+
+#### Zero-shot transfer
+
+The first evaluation occurs at step 20,000, *before* gradient updates begin at step 25,000. It therefore measures the
+weak-trained policy against the strong opponent with **no strong-phase learning at all**:
+
+| Seed | Zero-shot win rate vs. strong |
+|---|---|
+| 1 | 48 % |
+| 2 | 39 % |
+| 3 | 29 % |
+
+Mean 38.7 %. The weak-opponent policy transfers substantially but not completely — and the 19-point spread across
+seeds is much wider than the spread in either arm's final performance.
+
+### Findings
+
+**Final performance is effectively identical.** 99.0 % ± 1.0 vs 99.8 % ± 0.2. The gap (0.8 pp) is comparable to
+the scratch arm's own seed spread, so this experiment provides **no evidence that pretraining improves final
+performance** against this opponent. Both arms hit the ceiling.
+
+**The entire effect is sample efficiency.** Transfer reaches 95 % after ~273k steps; from scratch needs ~693k.
+A results table containing only final numbers would show essentially no difference and would hide the result
+completely — the learning curve is the finding.
+
+**Both arms reach the ceiling, so the comparison is censored.** `BasicOpponent(weak=False)` is beaten ~99 % of the
+time by both arms. Any larger advantage transfer might confer cannot be observed, because there is no headroom left
+to measure it in. A harder opponent (self-play) would be needed to separate the arms on final performance.
+
+**A second false plateau.** The scratch arm sat at 28–48 % between 60k and 200k before climbing to 99 %. This
+mirrors the 80k–140k plateau in Experiment A. In both experiments a run that looked stalled recovered fully —
+relevant to any performance-based early-stopping rule (see §4).
+
+**No degradation after saturation.** The init-from arm reached ~99 % at roughly 200k and held it for the remaining
+800k steps. Checked at every milestone by comparing the current mean-of-5 against the best rolling mean-of-5 across
+the whole run: the largest regression across all six runs was **0.4 pp**. This closes the late-training-stability
+question that Experiment A could not answer (§5).
+
+Supporting diagnostics on the saturated arm: the learned temperature settled at `alpha ≈ 0.005` with policy entropy
+at −3.9 to −4.4 against the target of −4, i.e. the entropy constraint was satisfied rather than collapsing.
+`q_mean` continued to drift upward (2.19 at 343k → 4.13 at 614k) while win rate stayed flat, which is consistent
+with mild Q-value overestimation; it did not affect policy quality. The replay buffer never wraps
+(`buffer_size` = `step_budget` = 1M), so early exploratory data is retained for the entire run.
 
 ---
 
