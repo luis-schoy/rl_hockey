@@ -1,3 +1,4 @@
+<!-- AI-generated: README prompt (see AI declaration). This applies to the whole file. -->
 # RL Hockey
 
 Team ALP's code for the Reinforcement Learning final project (WS 2026/27): train and evaluate agents for the [hockey environment](https://github.com/martius-lab/hockey-env). ALP is the team name, made of the initials of its members. The task description is in [final-project.pdf](final-project.pdf).
