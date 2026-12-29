@@ -3,6 +3,10 @@ from envs import build_env
 from agents.registry import build_agent
 from agents.base import Agent
 
+# base seed for evaluation episodes: far above all training reset seeds
+# and still bellow 2**32, the largest seed gymnasium accepts
+EVAL_SEED = 4_200_000_000
+
 def evaluate(agent: Agent, env: gym.Env, n_episodes: int, seed: int):
     returns = []
     lengths = []
@@ -49,7 +53,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--config', required=True, help='path to the JSON config used for training')
     parser.add_argument('--checkpoint', required=True, help='path to the saved agent (.pt)')
     parser.add_argument('--episodes', type=int, default=10, help='number of evaluation episodes')
-    parser.add_argument('--seed', type=int, default=0, help='base seed for the evaluation episodes')
+    parser.add_argument('--seed', type=int, default=EVAL_SEED, help='base seed for the evaluation episodes')
     parser.add_argument('--render', action='store_true', help='show the environment while evaluating')
     return parser.parse_args()
 

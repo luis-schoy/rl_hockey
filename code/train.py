@@ -12,7 +12,10 @@ from agents.registry import build_agent
 from utils.buffer import Buffer
 from envs import build_env
 
-from evaluate import evaluate
+from evaluate import evaluate, EVAL_SEED
+
+# every run gets its own block of env reset seeds: run seed s uses s*SEED_BLOCK + episode_number
+SEED_BLOCK = 1_000_000
 
 def save_checkpoint(prefix: str, agent: Agent, buffer: Buffer, state: dict) -> None:
     agent.save(prefix + '.pt.tmp')
@@ -40,7 +43,7 @@ def train(env: gym.Env, eval_env: gym.Env, agent: Agent, buffer: Buffer, config:
 
     eval_every = config.get('eval_every', 1000)
     eval_episodes = config.get('eval_episodes', 10)
-    eval_seed = config.get('eval_seed', 1)
+    eval_seed = config.get('eval_seed', EVAL_SEED)
     history = [tuple(entry) for entry in start_state.get('history', [])]
     init_from = start_state.get('init_from')  # checkpoint this run was initialized from (None = from scratch); AI-generated: init-from prompt (see AI declaration)
 
@@ -49,8 +52,11 @@ def train(env: gym.Env, eval_env: gym.Env, agent: Agent, buffer: Buffer, config:
 
     log_every = config.get('log_every', 1000)  # AI-generated: logging prompt (see AI declaration)
 
+    if (seed + 1) * SEED_BLOCK > eval_seed:
+        raise ValueError(f'seed {seed} too large: its reset seeds would overlap the eval seeds starting at {eval_seed}')
+
     env.action_space.seed(seed)
-    state, info = env.reset(seed=seed + episode_number)
+    state, info = env.reset(seed=seed * SEED_BLOCK + episode_number)
 
     while step_counter < budget:
 
@@ -97,7 +103,7 @@ def train(env: gym.Env, eval_env: gym.Env, agent: Agent, buffer: Buffer, config:
             writer.add_scalar('train/length', episode_length, step_counter)
             # --- end AI-generated ---
             print(f'episode {episode_number} | steps {step_counter} | length {episode_length} | return {total_reward:.1f} | {metric_str}')
-            state, info = env.reset(seed=seed+episode_number)
+            state, info = env.reset(seed=seed * SEED_BLOCK + episode_number)
             total_reward = 0
             episode_length = 0
             # save at the first episode end after each save_every steps
