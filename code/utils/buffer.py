@@ -1,4 +1,5 @@
 import numpy as np
+import json
 
 class Buffer:
     '''
@@ -57,3 +58,34 @@ class Buffer:
             's2': self.s2[idx],
             'd': self.d[idx]
         }        
+
+    def save(self, path: str) -> None:
+        '''
+        save filled part of buffer, including ptr, size and rng state into one .npz file
+        '''
+        n = self.size
+        np.savez(
+            path,
+            s=self.s[:n], a=self.a[:n], r=self.r[:n], s2=self.s2[:n], d=self.d[:n],
+            ptr=np.array(self.ptr), size=np.array(n),
+            rng_state=np.array(json.dumps(self.rng.bit_generator.state))
+        )
+
+    def load(self, path: str) -> None:
+        '''
+        load a buffer saved into this buffer
+        '''
+        with np.load(path) as data:
+            n = int(data['size'])
+            if n > self.cap:
+                raise ValueError(f'saved buffer has {n} rows, capacity is only {self.cap}')
+            if data['s'].shape[1] != self.obs_dim or data['a'].shape[1] != self.action_dim:
+                raise ValueError('saved buffer has different obs_dim or action_dim')
+            self.s[:n] = data['s']
+            self.a[:n] = data['a']
+            self.r[:n] = data['r']
+            self.s2[:n] = data['s2']
+            self.d[:n] = data['d']
+            self.ptr = int(data['ptr'])
+            self.size = n
+            self.rng.bit_generator.state = json.loads(str(data['rng_state']))

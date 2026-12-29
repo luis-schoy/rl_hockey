@@ -14,28 +14,42 @@ from envs import build_env
 
 from evaluate import evaluate
 
-def train(env: gym.Env, eval_env: gym.Env, agent: Agent, buffer: Buffer, config: dict, writer: SummaryWriter) -> list:  # writer param + return hint: AI-generated: logging prompt (see AI declaration)
+def save_checkpoint(prefix: str, agent: Agent, buffer: Buffer, state: dict) -> None:
+    agent.save(prefix + '.pt.tmp')
+    os.replace(prefix + '.pt.tmp', prefix + '.pt')
+    buffer.save(prefix + '_buffer.tmp.npz')
+    os.replace(prefix + '_buffer.tmp.npz', prefix + '_buffer.npz')
+    with open(prefix + '_state.json.tmp', 'w') as f:
+        json.dump(state, f)
+    os.replace(prefix + '_state.json.tmp', prefix + '_state.json')
+
+def train(env: gym.Env, eval_env: gym.Env, agent: Agent, buffer: Buffer, config: dict, writer: SummaryWriter, checkpoint_prefix: str | None = None, start_state: dict | None = None) -> list:  # writer param + return hint: AI-generated: logging prompt (see AI declaration)
     # run training
     budget = config['step_budget']
     seed = config['seed']
     warmup_steps = config['warmup_steps']
     batch_size = config['batch_size']
 
-    step_counter = 0
+    # continue from a saved training state if given else start at beginning
+    start_state = start_state or {}
+    step_counter = start_state.get('step', 0)
     total_reward = 0
-    episode_number = 0
+    episode_number = start_state.get('episode', 0)
     episode_length = 0
     metrics = {}
 
     eval_every = config.get('eval_every', 1000)
     eval_episodes = config.get('eval_episodes', 10)
     eval_seed = config.get('eval_seed', 1)
-    history = []
+    history = [tuple(entry) for entry in start_state.get('history', [])]
+
+    save_every = config.get('save_every', 50000)
+    next_save = (step_counter // save_every + 1) * save_every
 
     log_every = config.get('log_every', 1000)  # AI-generated: logging prompt (see AI declaration)
 
     env.action_space.seed(seed)
-    state, info = env.reset(seed=seed)
+    state, info = env.reset(seed=seed + episode_number)
 
     while step_counter < budget:
 
@@ -84,6 +98,14 @@ def train(env: gym.Env, eval_env: gym.Env, agent: Agent, buffer: Buffer, config:
             state, info = env.reset(seed=seed+episode_number)
             total_reward = 0
             episode_length = 0
+            # save at the first episode end after each save_every steps
+            if checkpoint_prefix is not None and step_counter >= next_save:
+                save_checkpoint(checkpoint_prefix, agent, buffer, {'step': step_counter, 'episode': episode_number, 'history': history})
+                next_save = (step_counter // save_every + 1) * save_every
+
+    # final save
+    if checkpoint_prefix is not None:
+        save_checkpoint(checkpoint_prefix, agent, buffer, {'step': step_counter, 'episode': episode_number, 'history': history})
 
     return history
 
@@ -94,6 +116,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--seed', type=int, default=None, help='overrides the seed in the config')
     parser.add_argument('--save-dir', type=str, required=False, default='checkpoint', help='Path to the folder where to save checkpoints')
     parser.add_argument('--log-dir', type=str, default='runs', help='parent folder for the TensorBoard logs')  # AI-generated: logging prompt (see AI declaration)
+    parser.add_argument('--resume', action='store_true', help='continue the run from its last checkpoint in --save-dir')
     return parser.parse_args()
 
 
@@ -122,9 +145,25 @@ if __name__ == '__main__':
     agent = build_agent(config['agent'], obs_dim, action_dim, config['agent_config'])
     buffer = Buffer(train_config['buffer_size'], obs_dim, action_dim, seed=train_config['seed'])
 
+    # resume logic
+    checkpoint_prefix = os.path.join(args.save_dir, run_name)
+    state_path = checkpoint_prefix + '_state.json'
+    start_state = None
+    if args.resume:
+        if not os.path.exists(state_path):
+            raise FileNotFoundError(f'--resume given, but no checkpoint found at {state_path}')
+        agent.load(checkpoint_prefix + '.pt')
+        buffer.load(checkpoint_prefix + '_buffer.npz')
+        with open(state_path) as f:
+            start_state = json.load(f)
+        print(f"Resuming {run_name} from step {start_state['step']} (episode {start_state['episode']}).")
+    elif os.path.exists(state_path):
+        raise FileExistsError(f'checkpoint {state_path} already exists: use --resume, another seed or --save-dir, or delete it')
+
+    purge_step = start_state['step'] + 1 if start_state else None
     # --- begin AI-generated: logging prompt (see AI declaration) ---
-    writer = SummaryWriter(os.path.join(args.log_dir, run_name))
-    history = train(env, eval_env, agent, buffer, train_config, writer)
+    writer = SummaryWriter(os.path.join(args.log_dir, run_name), purge_step=purge_step)
+    history = train(env, eval_env, agent, buffer, train_config, writer, checkpoint_prefix, start_state)
     writer.close()
     # --- end AI-generated ---
     env.close()
