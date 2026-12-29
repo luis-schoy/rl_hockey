@@ -119,7 +119,7 @@ Running all six at once wins by ~32 min. Aggregate throughput is the quantity to
 
 Run training with `CUDA_VISIBLE_DEVICES=-1` to force CPU (`sac.py` hardcodes `cuda if available`) and `OMP_NUM_THREADS` to control threads per process.
 
-**Known limitation:** the device is not configurable from the JSON config — see §7.
+**Known limitation:** the device is not configurable from the JSON config — see §8.
 
 ---
 
@@ -309,7 +309,105 @@ with mild Q-value overestimation; it did not affect policy quality. The replay b
 
 ---
 
-## 7. Known limitations / possible improvements
+## 7. Modification decisions (planning notes)
+
+Decision notes as of 2026-12-29, not report text.
+
+### 7.1 What modifications can target
+
+| Aspect | Question | Typical modifications | Current SAC |
+|---|---|---|---|
+| Exploration | which data is collected | pink/OU noise, RND/ICM, optimism (Q-ensembles) | learned entropy (α) |
+| Data usage | which data is learned from, how often | PER, n-step returns, update-to-data ratio | uniform buffer, 1-step, 1 update/step |
+| Value estimation | how accurate is Q | twin min, ensembles (REDQ), two-hot/distributional | twin min |
+| Optimisation stability / plasticity | does the critic keep learning stably | target networks, BatchNorm/LayerNorm (CrossQ, BRO), resets, width | target networks |
+| Reward signal | how informative is the reward | shaping, intrinsic rewards | ±10 + closeness |
+| Game aspect | how to handle changing opponents | self-play, opponent pool, PFSP | fixed basic opponents |
+
+### 7.2 Decision: CrossQ as the (only) modification
+
+- **Covers** optimisation stability and value estimation (no target networks, BatchNorm, joint forward pass, wide critics).
+- **Significant on its own:** listed in the project PDF; main contribution of its own paper (Bhatt et al., ICLR 2024). PDF threshold: "something that is or might be a main contribution in a paper". The Rainbow sentence ("two modifications … would be just significant") sets a size threshold for small components, not a required count.
+- **Addresses a measured weakness:** slow learning, not final performance.
+  - Scratch vs. strong needs ~693k steps to 95 % (§6).
+  - False plateaus in both experiments (A: 80k–140k, B: 60k–200k).
+- **Lecture link:** lecture 8, slide 23 (DDPG ablation) concludes that target networks matter; CrossQ claims they can be dropped once BatchNorm is applied correctly.
+- **Open:** confirm with the tutors that CrossQ alone counts as significant.
+
+### 7.3 Decision: no second modification for now
+
+- Every modification has to be analysed on its own (unsupported claims cost report points); compute and page budget go to self-play instead.
+- Candidates considered:
+  - **Pink noise:** independent of CrossQ and cheap, but α settles at ~0.005, so the noise amplitude is tiny after the early phase; possible overlap with teammates (TD3/DDPG).
+  - **PER / n-step:** plausible fit for the sparse win signal (≈1 goal transition per episode, recurring plateaus), but partly overlaps with CrossQ (TD-error priorities, changed targets) and costs more.
+  - **RND:** hockey is not a hard-exploration problem here (97–99 % win rates).
+  - **Two-hot:** also changes the critic, so its effect would mix with CrossQ.
+- **Fallback if the tutors require two:** pink noise in a reduced design SAC → CrossQ → CrossQ+pink (6 new runs, shows the added effect on top of CrossQ, not pink noise alone).
+
+### 7.4 Self-play is separate from the modification
+
+- PDF: self-play is expected for a top grade and graded "in addition" (1.7 level), not as the algorithmic modification.
+- Now also necessary in practice: both basic opponents are beaten ~99 % (§6), so further progress can only be measured against harder opponents.
+
+### 7.5 Planned Experiment C — CrossQ vs. SAC
+
+- **Testbed:** `hockey_strong` from scratch (slowest setting, most headroom). Not init-from, which would mix transfer and modification effects.
+- **Baseline:** the existing scratch arm of §6, no new SAC runs.
+- **Protocol:** seeds 1–3, 1M steps, identical eval settings (§4).
+- **Metrics:** steps to 80/90/95 % (rolling mean of 5 evals), area under the win-rate curve, final win rate (ceiling expected), wall-clock time per step.
+- **CrossQ settings (verified against the paper, arXiv v4, and the SBX implementation):**
+  - Batch Renormalization in actor and critics: momentum 0.99, eps 1e-3, warm-up 100k, then `r_max = 3`, `d_max = 5` (hard switch, as in SBX).
+  - Placement: BRN on the raw input, then `Linear → ReLU → BRN` per hidden layer, plain linear output.
+  - No target networks; twin critics and clipped double-Q kept; joint forward pass of (s, a) and (s′, a′), stop-gradient on the s′ half.
+  - Critic width 2048 (paper; SBX default 1024), actor width 256, lr 1e-3, Adam β₁ = 0.5 (α optimiser with default betas), policy delay 3.
+  - BN modes: actor eval when sampling a′ and when acting; critics train in the joint pass; actor train and critics eval in the actor update.
+- **Optional ablations:** CrossQ + target networks; CrossQ with width 256.
+- **Control arm to consider:** SAC with lr 1e-3. CrossQ uses lr 1e-3 vs. 3e-4 for the SAC baseline, so without this control part of a speed-up could be attributed to the learning rate alone.
+- **Diagnostic:** predicted Q at eval start states vs. the achieved discounted return (overestimation check, relevant without target networks).
+  - Caveat on the §6 `q_mean` drift: `q_mean` averages over buffer samples, whose value under the improving policy may legitimately rise. On its own it is weak evidence for overestimation.
+
+#### Implementation status
+
+- `code/agents/alp_sac/sac_crossq.py`: `BRN`, `BRNCritic`, `BRNActor`, `ALP_SAC_CROSSQ(ALP_SAC)`; registry name `sac-crossq`.
+- New `agent_config` keys: `critic_hidden_dim` (required), `policy_delay`, `adam_beta1`, `brn_momentum`, `brn_warmup_steps` (paper defaults); `hidden_dim` is the actor width; `target_update_rate` unused.
+- Unit checks passed:
+  - BRN equals `nn.BatchNorm1d` before warm-up and with `r_max = 1`, `d_max = 0`; gradient flows after warm-up.
+  - One BRN step per critic update; actor BRN steps = updates / 3.
+  - Save/load round trip continues training identically; a SAC checkpoint is rejected.
+
+#### Pendulum sanity check (2026-12-29)
+
+Config `sac_crossq_pendulum.json` (critic width 256, `brn_warmup_steps` 5000), same `train` block as `sac_pendulum.json`. Seeds 0–2, 20k steps, 10 eval episodes. Output in `code/checkpoint/pendulum_test/`.
+
+| | CrossQ (mean ± std) | SAC (mean ± std) |
+|---|---|---|
+| step 3000 | −336 ± 194 | −1116 ± 30 |
+| step 4000 | −216 ± 14 | −434 ± 260 |
+| first eval > −300 (per seed) | 3k / 3k / 4k | 5k / 4k / 5k |
+| mean of last 5 evals (per seed) | −190.6 / −194.9 / −189.9 | −190.0 / −190.5 / −191.2 |
+
+- CrossQ learns on all seeds, ~1–2k steps earlier; same final level (≈ −190 is the ceiling on these eval starts).
+- No drop at the BRN switch (step 5000).
+- SAC dip on seed 1 (−439 at 8k), none for CrossQ; CrossQ fluctuates slightly more at the end (std 5–8 vs. ~1).
+- Sanity check only, not evidence: Pendulum is easy, and the learning rates differ (1e-3 vs. 3e-4).
+
+#### Next steps
+
+1. CPU vs. GPU benchmark on the PC at critic width 2048, `hockey_strong`, ~10k steps each.
+2. Config `sac_crossq_hockey_strong.json`: `train` block identical to `sac_hockey_strong.json`, `critic_hidden_dim` 2048, `brn_warmup_steps` 100k.
+3. Experiment C: CrossQ, seeds 1–3, 1M steps vs. `hockey_strong` from scratch; decide on the SAC lr 1e-3 control arm (3 extra runs).
+4. Housekeeping: delete the `*.log` files in `code/` or add `*.log` to `.gitignore`.
+
+### 7.6 Planned Experiment D — self-play (outline)
+
+- **Start:** the init-from agents of §6 (99.8 % ± 0.2).
+- **Opponent pool:** weak, strong, frozen snapshots of the agent added every N steps; one opponent sampled per episode (uniform vs. prioritised towards opponents the agent loses to).
+- **Evaluation:** win rate vs. both basic opponents (forgetting check) plus held-out opponents never in the pool (teammates' TD3/DDPG agents, snapshots outside the pool).
+- **Details open.**
+
+---
+
+## 8. Known limitations / possible improvements
 
 **Device is not configurable.** `sac.py:83` hardcodes `torch.device("cuda" if torch.cuda.is_available() else "cpu")`. Forcing CPU currently requires the `CUDA_VISIBLE_DEVICES=-1` environment variable. A `device` key in `agent_config` would be cleaner, and matters when moving to the TCML cluster where the CPU/GPU trade-off may reverse (different CPU, different GPU, possibly larger batches).
 
@@ -323,7 +421,7 @@ with mild Q-value overestimation; it did not affect policy quality. The replay b
 
 ---
 
-## 8. Reproducing
+## 9. Reproducing
 
 ```powershell
 # Experiment A — weak opponent, 3 seeds in parallel (2 threads each)
