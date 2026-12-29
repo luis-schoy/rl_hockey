@@ -27,7 +27,14 @@ image = (
         "tensorboard>=2.18",
         "hockey @ git+https://github.com/martius-lab/hockey-env.git",
     )
-    .add_local_dir("code", "/root/code", copy=True)
+    # Only the source needs uploading. Without `ignore` this ships ~1.6 GB of
+    # checkpoints/logs, and a live *.log being written by a local run aborts the
+    # build with "was modified during build process".
+    .add_local_dir(
+        "code", "/root/code", copy=True,
+        ignore=["checkpoint", "checkpoint/**", "runs", "runs/**",
+                "*.log", "__pycache__", "__pycache__/**", "*.pyc"],
+    )
 )
 
 app = modal.App(APP_NAME, image=image)
@@ -129,13 +136,27 @@ def train(config_name: str, config: dict, seed: int, init_from: str | None = Non
         "--save-dir", "/data/checkpoint",
         "--log-dir", "/data/runs",
     ]
-    if init_from:
+
+    # Modal restarts a preempted container with the same input. Without this,
+    # the restarted run hits train.py's FileExistsError guard and dies, losing
+    # the whole run. Pick up from the last checkpoint instead.
+    vol.reload()
+    state_path = f"/data/checkpoint/{config_name}_seed{seed}_state.json"
+    resuming = os.path.exists(state_path)
+    if resuming:
+        print(f"[modal] existing checkpoint found for seed {seed} -- resuming", flush=True)
+        cmd += ["--resume"]
+    elif init_from:
+        # --resume and --init-from are mutually exclusive in train.py
         cmd += ["--init-from", init_from]
 
     proc = subprocess.run(cmd, cwd="/root/code")
     vol.commit()
     if proc.returncode != 0:
-        raise RuntimeError(f"seed {seed} exited with code {proc.returncode}")
+        # Do NOT raise: with starmap/map an exception propagates to the local
+        # entrypoint and stops the whole ephemeral App, killing the sibling
+        # seeds that are still training. Report the failure instead.
+        return f"{config_name}_seed{seed} FAILED (exit {proc.returncode})"
     return f"{config_name}_seed{seed} done"
 
 
