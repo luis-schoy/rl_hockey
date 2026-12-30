@@ -1,0 +1,14 @@
+{
+    "agent": "td3",
+    "env": "hockey_strong",
+    "agent_config": {
+        "hidden_dim": 256,
+        "discount": 0.99,
+        "target_update_rate": 0.005,
+        "lr": 0.0003,
+        "policy_delay": 2,
+        "exploration_noise": 0.1,
+        "target_noise": 0.2,
+        "noise_clip": 0.5
+    }
+}
