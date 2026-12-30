@@ -1,12 +1,50 @@
 import copy
 import numpy as np
 import torch
+import torch.nn as nn
 import torch.nn.functional as F
 
 from agents.base import Agent
-from agents.alp_td3.actor import Actor
-from agents.alp_td3.critic import Critic
 
+
+class Actor(nn.Module):
+    def __init__(self, state_dim, action_dim, hidden_dim=256):
+        super().__init__()
+        input_dim = state_dim
+        output_dim = action_dim
+
+        self.net = nn.Sequential(
+            nn.Linear(input_dim, hidden_dim),
+            nn.ReLU(),
+            nn.Linear(hidden_dim, hidden_dim),
+            nn.ReLU(),
+            nn.Linear(hidden_dim, output_dim),
+            nn.Tanh()
+        )
+
+    def forward(self, s):
+        return self.net(s)  # in (-1, 1), only the env wrapper scales
+
+
+class Critic(nn.Module):
+    def __init__(self, state_dim, action_dim, hidden_dim=256):
+        super().__init__()
+        input_dim = state_dim + action_dim
+        output_dim = 1  # Q-value
+
+        self.net = nn.Sequential(
+            nn.Linear(input_dim, hidden_dim),
+            nn.ReLU(),
+            nn.Linear(hidden_dim, hidden_dim),
+            nn.ReLU(),
+            nn.Linear(hidden_dim, output_dim),
+        )
+
+    def forward(self, s, a):
+        return self.net(torch.cat([s, a], dim=1))
+
+
+# TD3: own implementation; adaptation to the Agent interface partly AI-generated (see AI declaration)
 class ALP_TD3(Agent):
     def __init__(self, obs_dim: int, action_dim: int, config: dict) -> None:
         super().__init__(obs_dim, action_dim, config)
@@ -81,7 +119,7 @@ class ALP_TD3(Agent):
             self._soft_update(self.actor, self.actor_target)
             self._soft_update(self.critic1, self.critic1_target)
             self._soft_update(self.critic2, self.critic2_target)
-        
+
         return {
             'critic_loss': critic_loss.item(),
             'q_mean': q1.mean().item(),

@@ -1,6 +1,6 @@
 from agents.alp_sac.sac import ALP_SAC
 from agents.alp_sac.sac_crossq import ALP_SAC_CROSSQ
-from agents.alp_td3.agent import ALP_TD3
+from agents.alp_td3.alp_td3 import ALP_TD3
 from agents.base import Agent
 
 def build_agent(name: str, obs_dim: int, action_dim: int, config: dict) -> Agent:
