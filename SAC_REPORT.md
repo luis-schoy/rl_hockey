@@ -3,7 +3,7 @@
 Working notes and results, written to support the report in [report/](report/).
 All numbers here are **measured on this machine**, not estimated, unless explicitly marked otherwise.
 
-Last updated: 2026-12-29.
+Last updated: 2026-12-30.
 
 ---
 
@@ -349,7 +349,7 @@ Decision notes as of 2026-12-29, not report text.
 - PDF: self-play is expected for a top grade and graded "in addition" (1.7 level), not as the algorithmic modification.
 - Now also necessary in practice: both basic opponents are beaten ~99 % (§6), so further progress can only be measured against harder opponents.
 
-### 7.5 Planned Experiment C — CrossQ vs. SAC
+### 7.5 Experiment C — CrossQ vs. SAC — **COMPLETE**
 
 - **Testbed:** `hockey_strong` from scratch (slowest setting, most headroom). Not init-from, which would mix transfer and modification effects.
 - **Baseline:** the existing scratch arm of §6, no new SAC runs.
@@ -397,6 +397,97 @@ Config `sac_crossq_pendulum.json` (critic width 256, `brn_warmup_steps` 5000), s
 2. Config `sac_crossq_hockey_strong.json`: `train` block identical to `sac_hockey_strong.json`, `critic_hidden_dim` 2048, `brn_warmup_steps` 100k.
 3. Experiment C: CrossQ, seeds 1–3, 1M steps vs. `hockey_strong` from scratch; decide on the SAC lr 1e-3 control arm (3 extra runs).
 4. Housekeeping: delete the `*.log` files in `code/` or add `*.log` to `.gitignore`.
+
+All four done. CrossQ ran on Modal (3 × L4, one container per seed); both SAC arms ran locally on CPU.
+
+#### Results (2026-12-30) — 3 arms × 3 seeds × 1M steps, 50 evals each
+
+The lr 1e-3 control arm was run, so the CrossQ–baseline gap can be split into a
+learning-rate part and an architecture part.
+
+##### Final performance (mean of last 5 evals, 920k–1M; mean ± std across seeds)
+
+| Arm | Win % | Draw % | Loss % | Return |
+|---|---|---|---|---|
+| SAC base (lr 3e-4) | 99.0 ± 1.0 | 0.4 ± 0.4 | 0.6 ± 0.7 | 9.06 ± 0.31 |
+| SAC ctrl (lr 1e-3) | 99.6 ± 0.2 | 0.3 ± 0.3 | 0.1 ± 0.1 | 9.35 ± 0.05 |
+| CrossQ (lr 1e-3) | **100.0 ± 0.0** | 0.0 ± 0.0 | 0.0 ± 0.0 | **9.51 ± 0.09** |
+
+Per-seed final win %:
+
+| Arm | seed 1 | seed 2 | seed 3 |
+|---|---|---|---|
+| SAC base | 99.6 | 99.6 | 97.8 |
+| SAC ctrl | 99.4 | 99.8 | 99.6 |
+| CrossQ | 100.0 | 100.0 | 100.0 |
+
+##### Sample efficiency — steps to threshold (rolling mean of 5 evals)
+
+Per seed, then the mean across seeds.
+
+| Threshold | SAC base | SAC ctrl | CrossQ |
+|---|---|---|---|
+| → 80 % | 540k / 520k / 560k (**540k**) | 420k / 480k / 580k (**493k**) | 200k / 200k / 200k (**200k**) |
+| → 90 % | 620k / 600k / 680k (**633k**) | 500k / 560k / 660k (**573k**) | 240k / 240k / 240k (**240k**) |
+| → 95 % | 660k / 640k / 780k (**693k**) | 540k / 600k / 820k (**653k**) | 300k / 300k / 300k (**300k**) |
+
+##### Decomposition of the speed-up (ratios of mean steps-to-threshold)
+
+| Threshold | lr effect (base/ctrl) | architecture effect (ctrl/CrossQ) | total (base/CrossQ) |
+|---|---|---|---|
+| → 80 % | 1.09× | 2.47× | 2.70× |
+| → 90 % | 1.10× | 2.39× | 2.64× |
+| → 95 % | 1.06× | 2.18× | 2.31× |
+
+##### Early learning curve, CrossQ (win %, per seed)
+
+| Step | seed 1 | seed 2 | seed 3 |
+|---|---|---|---|
+| 20k | 7 | 7 | 6 |
+| 60k | 31 | 37 | 24 |
+| 100k | 30 | 55 | 56 |
+| 140k | 75 | 82 | 78 |
+| 180k | 86 | 89 | 90 |
+| 220k | 97 | 91 | 96 |
+| 260k | 96 | 96 | 96 |
+| 300k | 96 | 99 | 97 |
+
+For comparison, the SAC base arm sits at 36 % at 140k and ~50 % at 240k (§6), with the
+60k–200k plateau described there. No such plateau appears in any CrossQ seed.
+
+##### Degradation check (final mean-of-5 vs. best rolling mean-of-5)
+
+| Arm | Max drop | Per seed (pp) |
+|---|---|---|
+| SAC base | 0.4 pp | 0.0 / 0.2 / 0.4 |
+| SAC ctrl | 0.6 pp | 0.6 / 0.0 / 0.0 |
+| CrossQ | 0.0 pp | 0.0 / 0.0 / 0.0 |
+
+##### Wall-clock (not comparable across arms)
+
+| Arm | Hardware | Parallelism | Throughput/run | Wall-clock, 1M steps |
+|---|---|---|---|---|
+| SAC base | Ryzen 5 9600X, CPU | 6 runs at once (1 thread each) | 89.2 steps/s | ~3.1 h for all 6 |
+| SAC ctrl | Ryzen 5 9600X, CPU | 3 runs at once | 148 steps/s | 1 h 53 m (measured, 20:59→22:52) |
+| CrossQ | Modal, 1 × L4 per seed | 3 separate containers | 79.2 steps/s | ~3.5 h (one restart after a preemption) |
+
+The three arms ran on different hardware at different parallelism, so these numbers
+compare machines and scheduling, not algorithms. Steps-to-threshold is the comparable
+metric. A matched measurement would be CrossQ vs. SAC on the same device at the same
+parallelism; the only such pairing measured so far is the width-2048 benchmark
+(CrossQ 79.8 steps/s GPU vs. 10.4 steps/s CPU).
+
+##### Still open
+
+- Predicted Q at eval start states vs. achieved discounted return (the §7.5 diagnostic).
+  `q_mean` ends at 5.7–6.4 across CrossQ seeds and was still drifting upward at 1M while
+  the win rate was pinned at 100 %. Same signature as §6, and the §6 caveat applies
+  unchanged: `q_mean` is a buffer average and can rise legitimately. Not yet measured.
+- Ablations listed above (CrossQ + target networks; CrossQ at width 256) not run.
+- CrossQ's steps-to-threshold is identical across all three seeds at every threshold.
+  The three runs are genuinely distinct (they differ by up to 26 pp at 100k); the
+  thresholds coincide because the 20k eval grid is coarse relative to how fast the
+  curves rise. Worth noting before quoting the zero spread as a stability result.
 
 ### 7.6 Planned Experiment D — self-play (outline)
 
