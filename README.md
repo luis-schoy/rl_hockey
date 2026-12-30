@@ -10,6 +10,7 @@ Every agent implements the same small interface, so the training script, evaluat
 - [Structure](#structure)
 - [Training](#training)
 - [Evaluation](#evaluation)
+- [Agent vs. agent](#agent-vs-agent)
 - [Config files](#config-files)
 - [Environments](#environments)
 - [Add your own agent](#add-your-own-agent)
@@ -59,6 +60,7 @@ The mean evaluation return (the `eval | ...` lines) should rise from below -1000
 code/
   train.py              training script
   evaluate.py           evaluation script; train.py also uses its evaluate() function
+  play.py               lets two hockey agents play against each other
   envs.py               build_env(): creates environments by name, contains the hockey wrapper
   agents/
     base.py             Agent: the interface every agent implements
@@ -175,6 +177,20 @@ python evaluate.py --config configs/sac_hockey_strong.json --checkpoint checkpoi
 ```
 
 This works as long as the network settings in `agent_config` (for SAC, `hidden_dim`) match those used for training.
+
+## Agent vs. agent
+
+`play.py` lets two hockey players play against each other. A player is `weak`, `strong` or a config followed by a checkpoint:
+
+```bash
+# watch an agent against the strong basic opponent
+python play.py --left configs/sac_hockey_weak.json checkpoint/sac_hockey_weak_seed42.pt --right strong --render
+
+# 100 games between two agents, without a window
+python play.py --left configs/sac_hockey_weak.json checkpoint/sac_hockey_weak_seed42.pt --right configs/sac_hockey_strong.json checkpoint/sac_hockey_strong_seed42.pt --episodes 100
+```
+
+It prints wins and draws. `--episodes` (default 10) and `--seed` work as in `evaluate.py`.
 
 ## Config files
 
