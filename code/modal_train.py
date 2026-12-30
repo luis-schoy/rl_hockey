@@ -148,6 +148,10 @@ def train(config_name: str, config: dict, seed: int, init_from: str | None = Non
         cmd += ["--resume"]
     elif init_from:
         # --resume and --init-from are mutually exclusive in train.py
+        # (on resume, a self-play run restores its pool, incl. snapshot 0, from <prefix>_pool.pt)
+        if not os.path.exists(init_from):
+            # fail early with a clear message instead of a crash inside train.py
+            return f"{config_name}_seed{seed} FAILED (init checkpoint not found on the volume: {init_from})"
         cmd += ["--init-from", init_from]
 
     proc = subprocess.run(cmd, cwd="/root/code")
@@ -161,7 +165,16 @@ def train(config_name: str, config: dict, seed: int, init_from: str | None = Non
 
 
 @app.local_entrypoint()
-def main(mode: str = "bench", config: str = "", seeds: str = "1,2,3"):
+def main(mode: str = "bench", config: str = "", seeds: str = "1,2,3", init_from: str = ""):
+    """
+    Self-play needs no extra code here: train.py turns the opponent pool on when the
+    config's train block has a "self_play" key. What self-play (and its control arm)
+    needs is --init-from per seed, given as a path on the volume; "{seed}" is
+    replaced per seed for seed-paired starts, e.g.
+        --init-from /data/init/sac_hockey_strong_init_seed{seed}.pt
+    Upload the checkpoints first:
+        modal volume put rl-hockey-data <local .pt> /init/<name>.pt
+    """
     if mode == "bench":
         # CrossQ at the planned Experiment C setting (critic width 2048).
         # brn_warmup_steps is lowered so the benchmark measures the post-warmup
@@ -197,7 +210,10 @@ def main(mode: str = "bench", config: str = "", seeds: str = "1,2,3"):
             cfg = json.load(f)
         name = config.replace("\\", "/").split("/")[-1].removesuffix(".json")
         seed_list = [int(s) for s in seeds.split(",")]
-        for result in train.starmap([(name, cfg, s, None) for s in seed_list]):
+        jobs = [(name, cfg, s, init_from.format(seed=s) if init_from else None) for s in seed_list]
+        for _, _, s, path in jobs:
+            print(f"seed {s}: " + (f"init from {path}" if path else "from scratch"))
+        for result in train.starmap(jobs):
             print(result)
         return
 
