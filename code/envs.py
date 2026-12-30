@@ -39,8 +39,25 @@ class Hockey(gym.Wrapper):
         self.render_game = render
         # agent has 4 actions while opponent has other 4
         self.action_space = gym.spaces.Box(-1, 1, (4,), dtype=np.float32)
+        self.mode_probs = None  # None = always normal mode
+
+    # --- begin AI-generated: mode_probs prompt (see AI declaration) ---
+    def set_mode_probs(self, probs) -> None:
+        '''
+        probs: share of episodes in the modes [normal, shooting, defense], must sum to 1
+        '''
+        if len(probs) != 3 or min(probs) < 0 or not np.isclose(sum(probs), 1):
+            raise ValueError(f'mode_probs needs 3 shares [normal, shooting, defense] that sum to 1, got {probs}')
+        self.mode_probs = probs
+    # --- end AI-generated ---
 
     def reset(self, **kwargs):
+        # --- begin AI-generated: mode_probs prompt (see AI declaration) ---
+        # draw the mode from the reset seed, so a resumed run draws the same modes
+        if self.mode_probs is not None:
+            rng = np.random.default_rng(kwargs.get('seed'))
+            self.env.mode = [Mode.NORMAL, Mode.TRAIN_SHOOTING, Mode.TRAIN_DEFENSE][rng.choice(3, p=self.mode_probs)]
+        # --- end AI-generated ---
         obs, info = self.env.reset(**kwargs)
         if self.render_game:
             self.env.render('human')
@@ -62,6 +79,3 @@ def make_hockey(weak: bool, render: bool) -> gym.Env:
     env = HockeyEnv(mode=Mode.NORMAL)
     opponent = BasicOpponent(weak=weak)
     return Hockey(env, opponent.act, render)
-
-
-

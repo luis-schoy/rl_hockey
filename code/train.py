@@ -190,6 +190,13 @@ if __name__ == '__main__':
     torch.manual_seed(train_config['seed'])
     env = build_env(config['env'], render = False)
     eval_env = build_env(config['env'], render = False)
+    # --- begin AI-generated: mode_probs prompt (see AI declaration) ---
+    # mix of game modes, only for training: eval_env always plays the normal mode
+    if 'mode_probs' in train_config:
+        if not isinstance(env, Hockey):
+            raise ValueError(f"mode_probs needs a hockey env, got {config['env']}")
+        env.set_mode_probs(train_config['mode_probs'])
+    # --- end AI-generated ---
     obs_dim = env.observation_space.shape[0]
     action_dim = env.action_space.shape[0]
 

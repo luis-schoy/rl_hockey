@@ -210,6 +210,7 @@ A config has four parts: `agent` (name in `registry.py`), `env` (name in `envs.p
 | `eval_seed` | 4200000000 | seed of the first evaluation episode |
 | `save_every` | 50000 | steps between checkpoints |
 | `log_every` | 1000 | steps between logged update metrics |
+| `mode_probs` | off | hockey only: share of training episodes in the modes `[normal, shooting, defense]`, e.g. `[0.4, 0.2, 0.4]`; evaluation always uses the normal mode |
 
 `agent_config` is passed to the agent unchanged, so each agent defines its own keys. SAC uses:
 
