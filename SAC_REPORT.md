@@ -393,10 +393,10 @@ Config `sac_crossq_pendulum.json` (critic width 256, `brn_warmup_steps` 5000), s
 
 #### Next steps
 
-1. CPU vs. GPU benchmark on the PC at critic width 2048, `hockey_strong`, ~10k steps each.
-2. Config `sac_crossq_hockey_strong.json`: `train` block identical to `sac_hockey_strong.json`, `critic_hidden_dim` 2048, `brn_warmup_steps` 100k.
-3. Experiment C: CrossQ, seeds 1–3, 1M steps vs. `hockey_strong` from scratch; decide on the SAC lr 1e-3 control arm (3 extra runs).
-4. Housekeeping: delete the `*.log` files in `code/` or add `*.log` to `.gitignore`.
+1. CPU vs. GPU benchmark on the PC at critic width 2048, `hockey_strong`, ~10k steps each. **Done** (79.8 steps/s GPU vs. 10.4 steps/s CPU).
+2. Config `sac_crossq_hockey_strong.json`: `train` block identical to `sac_hockey_strong.json`, `critic_hidden_dim` 2048, `brn_warmup_steps` 100k. **Done** (also `sac_hockey_strong_lr1e3.json` for the lr control).
+3. Experiment C: CrossQ, seeds 1–3, 1M steps vs. `hockey_strong` from scratch, plus the SAC lr 1e-3 control arm (3 extra runs). **Done (2026-12-30), results below.**
+4. Housekeeping: delete the `*.log` files in `code/` or add `*.log` to `.gitignore`. **Done** (`*.log` is in `.gitignore`).
 
 All four done. CrossQ ran on Modal (3 × L4, one container per seed); both SAC arms ran locally on CPU.
 
@@ -489,12 +489,119 @@ parallelism; the only such pairing measured so far is the width-2048 benchmark
   thresholds coincide because the 20k eval grid is coarse relative to how fast the
   curves rise. Worth noting before quoting the zero spread as a stability result.
 
-### 7.6 Planned Experiment D — self-play (outline)
+### 7.6 Planned Experiment D — self-play (design decided 2026-12-29)
 
-- **Start:** the init-from agents of §6 (99.8 % ± 0.2).
-- **Opponent pool:** weak, strong, frozen snapshots of the agent added every N steps; one opponent sampled per episode (uniform vs. prioritised towards opponents the agent loses to).
-- **Evaluation:** win rate vs. both basic opponents (forgetting check) plus held-out opponents never in the pool (teammates' TD3/DDPG agents, snapshots outside the pool).
-- **Details open.**
+- **Start:** `--init-from` the strong-trained checkpoint of the same seed. Experiment C favours CrossQ (100.0 % ± 0.0 vs. 99.6 % ± 0.2 for SAC at the same lr, §7.5), so by the criterion in §7.8 the base is the CrossQ agent of §7.5; the alternative is the §6 init-from SAC agent (99.8 % ± 0.2).
+- **Why self-play:** at ~99 % vs. the strong bot the bots no longer give a learning signal; own snapshots are harder and get harder over time. Risks of pure self-play (only vs. latest self): cycling (A > B > C > A), forgetting the bots, narrow strategies, degenerate draw equilibria → use a pool, not only the latest self.
+- **Pool members:**
+  - weak bot, strong bot: permanent, never evicted.
+  - snapshot 0 = init checkpoint: permanent.
+  - snapshots of the training agent: every 50k steps, max 20, FIFO among these only.
+  - teammates' agents (TD3/DDPG): fixed at run start, never added mid-run (keeps seeds comparable); keep at least one out of the pool as a held-out test opponent.
+  - the latest self is not a pool member.
+- **Opponent actions:** deterministic for all snapshots (like the bots and like the tournament agent). The stochastic variant was dropped: with α ≈ 0.005 the policy is probably near-deterministic anyway, so it would be a near-duplicate with double PFSP weight.
+- **Sampling (PFSP), one opponent per episode:**
+  - weight $w_i = (1-p_i)^2$; at $p = 0.9, 0.5, 0.2$: $w = 0.01, 0.25, 0.64$.
+  - bot floor as a mixture, not as a clamp: $P_i = \epsilon_i + (1-\sum_j \epsilon_j)\, w_i / \sum_j w_j$, with $\epsilon = 0.025$ per bot and 0 for snapshots (a clamp + renormalisation can push the bots below the floor again).
+  - $p_i$ = agent's win rate vs. opponent $i$ over its last 50 games, draw = 0.5, smoothed $p_i = (\text{wins}_N + 1)/(n + 2)$, $n \le 50$.
+  - a new snapshot therefore starts at $p = 0.5$: no extra "play it next" rule needed.
+  - why a window, not all games: old games from when the agent was weaker keep $p_i$ too low → easy old snapshots keep a high weight.
+  - estimate noise at N = 50: std ≈ 0.07 at $p = 0.5$; the bots' windows (2.5 % of episodes) span a few hundred k steps, acceptable because of the floor.
+- **Replay buffer:** 1M, one shared buffer for all opponents.
+  - the opponent is part of the environment and isn't in the observation → $Q$ is learned against the mix of opponents in the buffer, weighted by data volume, not by the current PFSP distribution. Partly desired (the tournament opponent is unknown too).
+  - stale data: max pool 20 × 50k = 1M matches the buffer span, so the buffer data roughly matches the pool. Rejected: a longer step budget alone (the buffer always spans the last 1M steps, so it doesn't fix staleness).
+  - consequence: in a 1M-step run the 20th snapshot arrives only at the end, so FIFO never triggers.
+  - fewer games per opponent with up to 23 opponents → $p_i$ reacts more slowly; log the games per opponent in TensorBoard.
+  - with init-from the buffer starts empty; updates still wait for `warmup_steps` (25k), the same as in the §6 init-from run.
+- **Control arm:** the same init-from checkpoint, continued vs. the strong bot only, same buffer size (1M) and step budget. It differs only in the opponent pool.
+- **Implementation notes:**
+  - the opponent gets `env.obs_agent_two()`; `env.step(np.hstack([a_agent, a_opp]))`. The opponent's action stays in its own mirrored frame; the env flips it internally (`hockey_env.py:664`).
+  - `HockeyEnv_BasicOpponent` fixes the bot at construction; the own `Hockey` wrapper (`code/envs.py`) already takes an `opponent_function`, so swapping the opponent per episode = replacing that callable before `reset`. No new wrapper needed.
+  - snapshot = a frozen copy of the actor only, not the full `.pt`: with CrossQ critics at width 2048 + Adam states that's ~100 MB per snapshot vs. < 1 MB for the actor.
+  - `agent.actor.state_dict()` returns references, not copies (the optimizer updates in place) → use `copy.deepcopy(actor)`, which also copies buffers and the class (works for `Actor` and `BRNActor`).
+  - CrossQ snapshots: the BRN running mean/var are buffers, so they're in the `state_dict`; snapshot actors must always run in eval mode.
+- **Resume, save additionally:**
+  - snapshot actors with their order + creation step (snapshot 0 too, not just the `init_from` path).
+  - per-opponent result windows.
+  - the opponent-sampling RNG state: its own `np.random.default_rng`, not global `np.random`, which the bots draw from.
+  - the next snapshot step is derived from `step_counter` (like `next_save`), not saved.
+  - the current opponent isn't saved: saves happen at episode end, and the next opponent is drawn from the restored RNG.
+  - pool files are written before the state JSON (the JSON stays the commit).
+- **Evaluation:** see "Evaluation plan" below.
+- **Tournament server:** not used for training (see §7.7).
+- **Open:** switching the two self-play configs from SAC to CrossQ (see "Configs"); which teammate agents and when; the step budget.
+
+#### Implementation status (2026-12-29)
+
+- `code/utils/opponent_pool.py`:
+  - `Snapshot(actor, snapshot_id, step)`: `deepcopy` of the actor, eval mode, `requires_grad_(False)`; callable obs → $\tanh(\mu)$ (fits `opponent_function`); `state_dict` / `from_state_dict(template_actor, state)` for resume (template = `agent.actor`, only its structure is used). Named `snapshot_id`, not `id` (Python built-in).
+  - `OpponentPool(window, k, max_snapshots, seed)`: `add_fixed(name, fn, floor)` (bots), `add_snapshot(snapshot, permanent)` (FIFO among non-permanent snapshots), `win_rate`, `probs`, `sample() → (name, opponent)`, `record(name, winner)` (`info['winner']`: 1 / 0 / −1 → 1 / 0.5 / 0), `stats()` (per member: win_rate, prob, total games), `state_dict` / `load_state_dict(state, template_actor)`.
+  - members are addressed by name, not list index: evicting a snapshot mid-episode can't assign a result to the wrong member; results for removed members are dropped.
+  - two counters per member: `results` window (max 50) for $p_i$, `games` (total) for logging.
+  - resume: bots are callables and can't be saved → re-added (same names, checked) before `load_state_dict`; snapshots, windows, order and RNG come from the state.
+- `code/train.py`:
+  - `build_pool(sp_config, seed)`: bots as permanent members with `bot_floor`; pool RNG `default_rng([seed, 1])`, its own stream because `default_rng(seed)` is already the buffer's.
+  - self-play is on only if the `train` block has a `self_play` key; otherwise the code path is unchanged (control arm).
+  - order at episode end: record result (before `reset` overwrites `info`) → add snapshot if due (id = `next_snapshot // snapshot_every`) → reset → save → draw next opponent. Drawing after the save means a resumed run draws the same opponent from the restored RNG.
+  - snapshot 0 = the starting agent (after `--init-from`), permanent; on `--resume` the pool is loaded from `<prefix>_pool.pt` instead.
+  - `save_checkpoint` writes `_pool.pt` (tmp + `os.replace`) before the state JSON.
+  - `extra_eval: ["hockey_weak"]`: further eval envs; keys get the env name as prefix (`eval/hockey_weak_win_rate`, also in `_eval.json`). The strong bot stays the main eval → TensorBoard keys unchanged vs. Experiments A–C.
+  - `pool/<member>/{win_rate,prob,games}` logged every `log_every` steps; the episode print shows the opponent.
+- Tests passed:
+  - control unchanged: without `self_play`, old and new `train()` give identical histories (Pendulum and `hockey_strong`, global RNGs seeded).
+  - PFSP math, mixture floor (bots 2.64 % each at $p \approx 1$ vs. snapshot 0 at 94.7 %), smoothing, window, sampling frequencies over 20k draws.
+  - FIFO keeps permanent members; snapshot unchanged after further agent training; no BRN drift while acting (SAC and CrossQ).
+  - pool save/load via `torch.load` (default `weights_only=True`, torch 2.15); RNG continuation identical.
+  - crash (`kill -9`) + `--resume`: the same opponent is drawn for the first episode after the save.
+  - `--init-from`: snapshot 0 has exactly the loaded actor's weights.
+- Team interface (deferred): `Snapshot` only works for SAC/CrossQ actors (it unpacks $(\mu, \log\sigma)$). TD3/DDPG actors output the action directly. Proposed: an abstract `policy_module()` in `base.py` returning an `nn.Module` s → deterministic action in (−1, 1) (SAC: a wrapper returning $\tanh(\mu)$; TD3/DDPG: `self.actor`; obs normalisation must live inside the module). Needs agreement with teammates before teammate agents can join the pool.
+
+#### Configs
+
+- `code/configs/sac_hockey_selfplay.json`: `sac_hockey_strong_init.json` + `"extra_eval": ["hockey_weak"]` + `"self_play": {"snapshot_every": 50000, "max_snapshots": 20, "window": 50, "k": 2.0, "bot_floor": 0.025}`.
+- `code/configs/sac_hockey_selfplay_control.json`: `sac_hockey_strong_init.json` + `"extra_eval": ["hockey_weak"]` only.
+- The two `train` blocks differ only in `self_play`; both were smoke-tested with `--init-from`.
+- Start, seed-paired: `--seed N --init-from <strong-trained checkpoint of seed N>`, N = 1–3, for both configs.
+- New runs are needed for the control: Experiment B's init-from arm started from the *weak* checkpoint, while here both arms start from the *strong-trained* one.
+- Why the control: self-play adds (1) more training steps and (2) other opponents. The control gets (1) but not (2), so the difference between the arms is the effect of the pool.
+- Step budget 1M is a placeholder (matches 20 × 50k). Both files still use SAC. For CrossQ as the base: replace `agent` / `agent_config` in both files with those of `sac_crossq_hockey_strong.json`.
+- Each eval now plays 2 × 100 episodes → runs slightly slower than in Experiment B.
+
+#### Evaluation plan: measuring the pool's effect at the ceiling
+
+- Problem: vs. the strong bot both arms will sit at ~99–100 %. With 100 eval episodes the standard error at $p = 0.99$ is ≈ 1 % → the bots can't separate the arms. Bot win rate = forgetting check only (must stay ≥ 95 %), not evidence that self-play helped.
+- **1. Head-to-head (primary):** final self-play agent vs. final control agent, per seed pair, deterministic on both sides, fixed eval seeds, ~1000 games, both directions (each agent once as player 1) to cancel any side bias. Win/draw/loss + binomial 95 % CI (half-width ≈ ±3 % at 1000 games).
+- **2. Cross-play round robin:** all final agents play each other: SAC scratch + init (§6), CrossQ (C), control + self-play (D), selected snapshots, teammates' TD3/DDPG. Fit a rating from the game matrix (Elo / Bradley–Terry / TrueSkill; the server uses TrueSkill). Self-play should rank above the control.
+- **3. Held-out opponents:** teammate agents never in the pool = closest proxy to tournament opponents.
+- **4. Finer metrics vs. the bots:** final eval with 1000 episodes; loss rate, draw rate, mean return / goal margin, episode length (time to score).
+- **5. Optional, expensive — exploitability:** train a fresh exploiter (e.g. SAC, fixed budget ~200k steps) against each frozen final agent; the win rate the exploiter reaches measures how exploitable the agent is (lower = more robust).
+- **6. Tournament server:** TrueSkill vs. real opponents; uncontrolled and noisy. Check first whether connecting more than one agent per member is allowed.
+- Evidence = head-to-head > 50 % on all three seed pairs + higher rating in the cross-play + bots ≥ 95 %. If the arms are equal, report that.
+- Tool needed: an agent-vs-agent eval script (`Hockey` wrapper with `opponent_function = Snapshot(other.actor)`, reuse `evaluate()`, fixed seeds, both directions).
+
+### 7.7 Tournament server notes
+
+- Score = TrueSkill: skill $\mu$ and uncertainty $\sigma$, start $\mu = 25$, $\sigma = 25/3 \approx 8.33$; score shown $= \mu - 3\sigma$ (new players = 0). Wins raise $\mu$ (more vs. strong opponents), every game lowers $\sigma$. No upper limit (e.g. 50.06 − 3 · 4.37 = 36.96). `bot-strong` had $\mu$ = 12.08 < 25: it loses many games on the server.
+- No upload: the own client (`run_client.py` from github.com/martius-lab/comprl-hockey-agent, agent class following the `HockeyAgent` example) runs locally and connects to `comprl.cs.uni-tuebingen.de:65335`; the server pairs connected agents, sends observations, collects actions and runs the physics. Games only while the client is online → tmux/screen, `autorestart.sh`, two instances per agent; a machine must run it 17.02, 09:00–21:00.
+- Opponents see the game states (own position, velocity, angle; actions roughly inferable), not weights or code. They could train against or imitate an agent seen on the server → before 17.02 connect an older agent (e.g. current strong SAC), the final agent only on tournament day. Scores are reset on tournament day.
+- Not used for self-play training: few, uncontrolled games; no control over opponents or seeds; no clean comparison. Training during the tournament is allowed (PDF p. 5) but counts as compute in the report (p. 2).
+- Use: evaluation vs. unseen opponents; set up the client early to catch connection problems.
+
+### 7.8 Roadmap after Experiment C
+
+- **Preparation (no compute):**
+  1. tournament client with the current strong SAC agent.
+  2. plot script: mean ± std learning curves over seeds from the TensorBoard logs (A, B, C).
+  3. ask the tutors whether CrossQ alone counts as significant; check the teammates' modifications.
+  4. agent-vs-agent eval script (see the evaluation plan above).
+  5. agree on `policy_module()` with the teammates.
+- **After C (complete, 2026-12-30):**
+  1. analyse C: **done** (§7.5). The speed-up comes mainly from CrossQ, not from the lr: steps to 95 % are 2.18× fewer than SAC at the same lr, the lr alone gives 1.06×. Still open: the optional Q-vs-return overestimation check.
+  2. choose the self-play base (CrossQ if at least as good, else SAC): criterion met by CrossQ → switch the configs (§7.6).
+  3. Experiment D: self-play + control, seeds 1–3.
+  4. evaluation plan 1–4; pick the tournament agent with a fresh evaluation.
+  5. ablations only if time allows (CrossQ + targets, CrossQ width 256).
+- Timeline target: self-play running by mid-January; leaves room for a second self-play run and the report before 17.02 / 19.02.
 
 ---
 
@@ -507,6 +614,12 @@ parallelism; the only such pairing measured so far is the width-2048 benchmark
 **`soft_update` is a Python loop** over ~12 parameter pairs with `mul_`/`add_` (~24 kernel launches per step). `torch._foreach_mul_` / `torch._foreach_add_` would fuse these. Again, mainly a GPU-path concern.
 
 **`requirements.txt` does not work on Windows** as written (see §2). Worth a note in the file itself or a separate Windows install path.
+
+**Resume is not bit-exact.** The torch RNG (action sampling) and the global `np.random` used by `BasicOpponent` are not saved, so a resumed run diverges from an uninterrupted one after the first episode (the pool still draws the same next opponent). Accepted: three seeds describe the performance well enough.
+
+**Self-play: snapshot skipped when extending a finished run.** If a run ends at the step budget mid-episode, the snapshot due then is not added before the final save; extending that run with `--resume` skips that snapshot id. Crash resumes (from a periodic save at an episode end) are not affected.
+
+**`OpponentPool` seed type hint.** `train.py` passes `seed=[seed, 1]`; the hint in `OpponentPool.__init__` says `int` (`default_rng` accepts lists).
 
 **Buffer checkpointing is heavy.** `buffer.save()` writes the full buffer uncompressed as `.npz` — 168 bytes/transition, so ~168 MB per run at 1M steps, written every `save_every=50,000` steps. Total ~1.8 GB of disk writes per run. Fine on SSD, but `np.savez_compressed`, or saving the buffer less often than the agent, would cut it substantially.
 
