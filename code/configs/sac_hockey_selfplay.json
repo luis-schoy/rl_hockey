@@ -1,0 +1,28 @@
+{
+    "agent": "sac",
+    "env": "hockey_strong",
+    "train": {
+        "step_budget": 1000000,
+        "seed": 42,
+        "warmup_steps": 25000,
+        "batch_size": 256,
+        "buffer_size": 1000000,
+        "eval_every": 20000,
+        "eval_episodes": 100,
+        "extra_eval": ["hockey_weak"],
+        "self_play": {
+            "snapshot_every": 50000,
+            "max_snapshots": 20,
+            "window": 50,
+            "k": 2.0,
+            "bot_floor": 0.025
+        }
+    },
+    "agent_config": {
+        "hidden_dim": 256,
+        "discount": 0.99,
+        "target_update_rate": 0.005,
+        "lr": 0.0003,
+        "alpha": 0.2
+    }
+}
