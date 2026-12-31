@@ -222,6 +222,10 @@ class ALP_SAC_CROSSQ(ALP_SAC):
             raise ValueError(f"checkpoint dims {(checkpoint['obs_dim'], checkpoint['action_dim'])} "f"do not match agent dims {(self.obs_dim, self.action_dim)}")
 
         self.actor.load_state_dict(checkpoint['actor'])
+        if 'a_critic' not in checkpoint:
+            # actor-only file (see trained_agents/): enough to play, not to continue training
+            print(f'{path} holds only the actor: the agent can play, but its critics and optimizers are untrained')
+            return
         self.a_critic.load_state_dict(checkpoint['a_critic'])
         self.b_critic.load_state_dict(checkpoint['b_critic'])
         self.actor_optim.load_state_dict(checkpoint['actor_optim'])

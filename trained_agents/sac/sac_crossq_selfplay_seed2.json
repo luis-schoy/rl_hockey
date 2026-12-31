@@ -1,0 +1,33 @@
+{
+    "agent": "sac-crossq",
+    "env": "hockey_strong",
+    "train": {
+        "step_budget": 1000000,
+        "seed": 2,
+        "warmup_steps": 25000,
+        "batch_size": 256,
+        "buffer_size": 1000000,
+        "eval_every": 20000,
+        "eval_episodes": 100,
+        "extra_eval": ["hockey_weak"],
+        "save_every": 75000,
+        "self_play": {
+            "snapshot_every": 50000,
+            "max_snapshots": 20,
+            "window": 50,
+            "k": 2.0,
+            "bot_floor": 0.15
+        }
+    },
+    "agent_config": {
+        "hidden_dim": 256,
+        "critic_hidden_dim": 2048,
+        "discount": 0.99,
+        "lr": 0.001,
+        "alpha": 0.2,
+        "policy_delay": 3,
+        "adam_beta1": 0.5,
+        "brn_momentum": 0.99,
+        "brn_warmup_steps": 100000
+    }
+}
