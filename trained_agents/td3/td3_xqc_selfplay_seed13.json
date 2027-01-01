@@ -1,0 +1,54 @@
+{
+    "agent": "td3-xqc",
+    "env": "hockey_strong",
+    "train": {
+        "step_budget": 1000000,
+        "seed": 13,
+        "warmup_steps": 10000,
+        "batch_size": 256,
+        "buffer_size": 200000,
+        "eval_every": 50000,
+        "eval_episodes": 200,
+        "eval_seed": 4200000000,
+        "extra_eval": ["hockey_weak"],
+        "save_every": 50000,
+        "log_every": 1000,
+        "mode_probs": [1.0, 0.0, 0.0],
+        "self_play": {
+            "shares": {"pool": 0.6, "strong": 0.25, "weak": 0.15},
+            "opponents": {
+                "dir": "/data/opponents",
+                "files": [
+                    "td3_hockey_A_default_seed1.pt",
+                    "td3_hockey_B_shooting_seed2.pt",
+                    "td3_hockey_C_defense_seed3.pt",
+                    "td3_hockey_D_gamma0995_seed4.pt"
+                ]
+            },
+            "allow_test_opponents": false,
+            "snapshot_every": 50000,
+            "max_snapshots": 10,
+            "snapshot_dir": "/data/snapshots",
+            "window": 50,
+            "k": 2.0
+        }
+    },
+    "agent_config": {
+        "hidden_dim": 256,
+        "discount": 0.99,
+        "target_update_rate": 0.005,
+        "lr": 0.0003,
+        "policy_delay": 2,
+        "exploration_noise": 0.1,
+        "target_noise": 0.2,
+        "noise_clip": 0.5,
+        "use_bn": true,
+        "use_wn": true,
+        "bn_momentum": 0.99,
+        "bn_eps": 0.001,
+        "use_dist": true,
+        "num_bins": 101,
+        "v_min": -20.0,
+        "v_max": 10.0
+    }
+}

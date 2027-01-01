@@ -9,12 +9,16 @@ Win / loss / draw in %, 200 games each, normal mode, no exploration noise, agent
 
 | Agent | Trained against | vs. weak bot | vs. strong bot |
 |---|---|---|---|
+| `td3_xqc_selfplay_seed13` | TD3 with the XQC critic: both bots, then self-play against four fixed TD3 agents, older versions of itself and both bots | 94.5 / 4 / 1.5 | 91 / 7.5 / 1.5 |
+| `td3_selfplay_seed14` | plain TD3, the same training | 99 / 0.5 / 0.5 | 92.5 / 5.5 / 2 |
 | `td3_selfplay_best` | both bots, older versions and copies of itself; started from `td3_hockey_strong_best` | 98.5 / 0 / 1.5 | 93.5 / 5 / 1.5 |
 | `td3_hockey_strong_best` | both bots (70 % strong, 30 % weak) in its last training stage | 90.5 / 2.5 / 7 | 89.5 / 9 / 1.5 |
 
 Against each other, `td3_selfplay_best` won 387 of 400 games (200 on each side).
 
-**These two agents are temporary.** They were trained without a fixed seed, so the runs cannot be reproduced. Use them as opponents, not as results for the report. New versions with fixed seeds and logs will replace them. The configs are for loading the agents, not for repeating the training.
+The two agents with a seed in the name trained for 1M steps against the bots, then 1M steps of self-play with the config next to it. `td3_xqc_selfplay_seed13` needs the agent `td3-xqc`, which is only on the branch `TD3` until it is merged into `main`.
+
+**`td3_selfplay_best` and `td3_hockey_strong_best` are temporary.** They were trained without a fixed seed, so the runs cannot be reproduced. Use them as opponents, not as results for the report. The agents with a seed in the name have fixed seeds and logs. The configs of the two temporary agents are for loading the agents, not for repeating the training.
 
 ## SAC (CrossQ)
 
